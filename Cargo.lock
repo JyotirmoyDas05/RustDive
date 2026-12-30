@@ -225,180 +225,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "buadive-agent"
-version = "5.0.0"
-dependencies = [
- "anyhow",
- "buadive-core",
- "buadive-cursor",
- "buadive-providers",
- "buadive-uia",
- "buadive-voice",
- "chrono",
- "cozy-chess",
- "objc2",
- "objc2-app-kit",
- "objc2-foundation",
- "parking_lot",
- "serde",
- "serde_json",
- "tokio",
- "tracing",
- "uuid",
- "windows 0.58.0",
-]
-
-[[package]]
-name = "buadive-app"
-version = "5.0.0"
-dependencies = [
- "anyhow",
- "arboard",
- "base64 0.22.1",
- "buadive-agent",
- "buadive-core",
- "buadive-cursor",
- "buadive-providers",
- "buadive-uia",
- "buadive-voice",
- "chrono",
- "clap",
- "fontdue",
- "image",
- "keyframe",
- "objc2",
- "objc2-app-kit",
- "objc2-core-foundation",
- "objc2-foundation",
- "parking_lot",
- "reqwest",
- "ring",
- "rune",
- "rune-kit",
- "rune-theme-opencode",
- "semver",
- "serde",
- "serde_json",
- "sha2",
- "tiny-skia",
- "tokio",
- "tracing",
- "tracing-subscriber",
- "windows 0.58.0",
- "winresource",
- "zip",
-]
-
-[[package]]
-name = "buadive-core"
-version = "5.0.0"
-dependencies = [
- "anyhow",
- "chrono",
- "parking_lot",
- "serde",
- "serde_json",
- "thiserror 2.0.24",
- "tokio",
- "tracing",
- "uuid",
-]
-
-[[package]]
-name = "buadive-cursor"
-version = "5.0.0"
-dependencies = [
- "anyhow",
- "arboard",
- "base64 0.22.1",
- "block2",
- "buadive-core",
- "buadive-uia",
- "dispatch2",
- "fontdue",
- "image",
- "objc2",
- "objc2-app-kit",
- "objc2-application-services",
- "objc2-core-foundation",
- "objc2-core-graphics",
- "objc2-foundation",
- "objc2-quartz-core",
- "objc2-screen-capture-kit",
- "parking_lot",
- "rustix",
- "serde",
- "serde_json",
- "tiny-skia",
- "tokio",
- "tracing",
- "wayland-client",
- "wayland-protocols-misc",
- "wayland-protocols-wlr",
- "windows 0.58.0",
-]
-
-[[package]]
-name = "buadive-providers"
-version = "5.0.0"
-dependencies = [
- "anyhow",
- "base64 0.22.1",
- "buadive-core",
- "parking_lot",
- "reqwest",
- "serde",
- "serde_json",
- "thiserror 2.0.24",
- "tokio",
- "tracing",
- "uuid",
-]
-
-[[package]]
-name = "buadive-uia"
-version = "5.0.0"
-dependencies = [
- "anyhow",
- "buadive-core",
- "chrono",
- "objc2",
- "objc2-app-kit",
- "objc2-application-services",
- "objc2-core-foundation",
- "objc2-core-graphics",
- "objc2-foundation",
- "parking_lot",
- "serde",
- "serde_json",
- "tokio",
- "tracing",
- "windows 0.58.0",
- "windows-core 0.58.0",
- "x11rb",
-]
-
-[[package]]
-name = "buadive-voice"
-version = "5.0.0"
-dependencies = [
- "anyhow",
- "block2",
- "buadive-core",
- "coreaudio-rs",
- "cpal",
- "libloading 0.8.9",
- "objc2",
- "ort",
- "parking_lot",
- "serde",
- "serde_json",
- "tokio",
- "tracing",
- "windows 0.58.0",
-]
-
-[[package]]
 name = "bumpalo"
 version = "3.20.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3119,6 +2945,180 @@ name = "rustc-hash"
 version = "2.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2af34bff64b5830c0d8e220b4e63492bc310b6abc7a97cd7dd4e28899b98ffbf"
+
+[[package]]
+name = "rustdive-agent"
+version = "5.0.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "cozy-chess",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-foundation",
+ "parking_lot",
+ "rustdive-core",
+ "rustdive-cursor",
+ "rustdive-providers",
+ "rustdive-uia",
+ "rustdive-voice",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "uuid",
+ "windows 0.58.0",
+]
+
+[[package]]
+name = "rustdive-app"
+version = "5.0.0"
+dependencies = [
+ "anyhow",
+ "arboard",
+ "base64 0.22.1",
+ "chrono",
+ "clap",
+ "fontdue",
+ "image",
+ "keyframe",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-core-foundation",
+ "objc2-foundation",
+ "parking_lot",
+ "reqwest",
+ "ring",
+ "rune",
+ "rune-kit",
+ "rune-theme-opencode",
+ "rustdive-agent",
+ "rustdive-core",
+ "rustdive-cursor",
+ "rustdive-providers",
+ "rustdive-uia",
+ "rustdive-voice",
+ "semver",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tiny-skia",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "windows 0.58.0",
+ "winresource",
+ "zip",
+]
+
+[[package]]
+name = "rustdive-core"
+version = "5.0.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "parking_lot",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.24",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "rustdive-cursor"
+version = "5.0.0"
+dependencies = [
+ "anyhow",
+ "arboard",
+ "base64 0.22.1",
+ "block2",
+ "dispatch2",
+ "fontdue",
+ "image",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-application-services",
+ "objc2-core-foundation",
+ "objc2-core-graphics",
+ "objc2-foundation",
+ "objc2-quartz-core",
+ "objc2-screen-capture-kit",
+ "parking_lot",
+ "rustdive-core",
+ "rustdive-uia",
+ "rustix",
+ "serde",
+ "serde_json",
+ "tiny-skia",
+ "tokio",
+ "tracing",
+ "wayland-client",
+ "wayland-protocols-misc",
+ "wayland-protocols-wlr",
+ "windows 0.58.0",
+]
+
+[[package]]
+name = "rustdive-providers"
+version = "5.0.0"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "parking_lot",
+ "reqwest",
+ "rustdive-core",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.24",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "rustdive-uia"
+version = "5.0.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-application-services",
+ "objc2-core-foundation",
+ "objc2-core-graphics",
+ "objc2-foundation",
+ "parking_lot",
+ "rustdive-core",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "windows 0.58.0",
+ "windows-core 0.58.0",
+ "x11rb",
+]
+
+[[package]]
+name = "rustdive-voice"
+version = "5.0.0"
+dependencies = [
+ "anyhow",
+ "block2",
+ "coreaudio-rs",
+ "cpal",
+ "libloading 0.8.9",
+ "objc2",
+ "ort",
+ "parking_lot",
+ "rustdive-core",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "windows 0.58.0",
+]
 
 [[package]]
 name = "rustix"
