@@ -4,6 +4,18 @@ pub(crate) fn build_models_pane(s: &CompanionState, k: &Kit, stack: bool) -> El 
     let inset = if stack { 16. } else { 32. };
     let mut actions = row().gap(8.).items_center();
     if matches!(s.settings_page, 0 | 3) {
+        actions = actions.child(
+            ui::t3_outline_btn(
+                "Replay setup",
+                k,
+                false,
+                |s: &mut CompanionState| {
+                    s.intro_seconds = 0.;
+                    s.setup_page = Some(0);
+                },
+                "btn-replay-setup",
+            ),
+        );
         actions = actions.child(Button::new(if s.discovering_providers { "Refreshing…" } else { "Refresh models" })
             .disabled(s.discovering_providers).variant(ButtonVariant::GhostMuted)
             .on_press(|s: &mut CompanionState| s.trigger_provider_discovery(true))
@@ -50,7 +62,7 @@ pub(crate) fn build_models_pane(s: &CompanionState, k: &Kit, stack: bool) -> El 
     let page = match s.settings_page {
             1 => col().w_full().gap(16.).child(super::voice::voice_settings(s, k, stack, &mut overlays)).child(super::super::welcome::voice_setup(s,k))
                 .child(Button::new("Review setup").variant(ButtonVariant::GhostMuted)
-                    .on_press(|s: &mut CompanionState| {s.intro_seconds = 3.; s.setup_page = Some(0);})
+                    .on_press(|s: &mut CompanionState| {s.intro_seconds = 0.; s.setup_page = Some(0);})
                     .build(k).key("review-setup")),
             2 => super::controls::control_settings(s, k, stack),
             3 => super::super::providers::provider_settings(s, k, stack),

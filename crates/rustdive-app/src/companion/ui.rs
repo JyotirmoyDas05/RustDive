@@ -69,13 +69,6 @@ static ICON_PROV_ANTHROPIC: Icon = Icon {
     body: r#"<path fill="currentColor" d="M17.3041 3.541h-3.6718l6.696 16.918H24Zm-10.6082 0L0 20.459h3.7442l1.3693-3.5527h7.0052l1.3693 3.5528h3.7442L10.5363 3.5409Zm-.3712 10.2232 2.2914-5.9456 2.2914 5.9456Z"/>"#,
 };
 
-// Antigravity prism-A mark (T3 Code brand color #5B87BF)
-static ICON_PROV_ANTIGRAVITY: Icon = Icon {
-    name: "t3-prov-agy",
-    view: 24.,
-    body: r#"<path fill="currentColor" d="M12 2.4c.7 0 1.35.38 1.7 1.02l7.45 14.2c.56 1.07-.22 2.38-1.43 2.38h-3.15c-.62 0-1.18-.36-1.44-.93l-1.98-4.3a1.25 1.25 0 0 0-2.3 0l-1.98 4.3c-.26.57-.82.93-1.44.93H4.28c-1.21 0-1.99-1.31-1.43-2.38L10.3 3.42c.35-.64 1-.02 1.7-1.02Zm0 5.35-2.1 4.65h4.2L12 7.75Z"/>"#,
-};
-
 // Cursor official cube logo (from T3 Code Icons.tsx, centered in 532x532)
 static ICON_PROV_CURSOR: Icon = Icon {
     name: "t3-prov-cursor",
@@ -125,12 +118,37 @@ static ICON_PROV_FREEBUFF: Icon = Icon {
     body: r#"<path fill="currentColor" d="M13 2 4.5 13.2h6.3L9.8 22l9.7-11.8h-6.4L13 2Z"/>"#,
 };
 
+fn antigravity_pixels() -> &'static rune::Pixels {
+    static AGY: std::sync::OnceLock<rune::Pixels> = std::sync::OnceLock::new();
+    AGY.get_or_init(|| {
+        let img = tiny_skia::Pixmap::decode_png(include_bytes!("../../../../assets/antigravity.png"))
+            .expect("bundled official antigravity logo");
+        let rgba = img
+            .pixels()
+            .iter()
+            .flat_map(|p| {
+                let c = p.demultiply();
+                [c.red(), c.green(), c.blue(), c.alpha()]
+            })
+            .collect();
+        rune::Pixels::from_rgba(img.width(), img.height(), rgba)
+    })
+}
+
+/// Renders the official provider glyph (full-color official PNG for Antigravity, T3 SVGs for others).
+pub(super) fn provider_glyph(kind: &ProviderKind, size: f32) -> El {
+    if matches!(kind, ProviderKind::Antigravity) {
+        return el().size(size, size).pixels(antigravity_pixels());
+    }
+    icon(provider_icon(kind), size).color(provider_brand_color(kind))
+}
+
 pub(super) fn provider_icon(kind: &ProviderKind) -> &'static Icon {
     match kind {
         ProviderKind::Codex | ProviderKind::OpenAiByok => &ICON_PROV_OPENAI,
         ProviderKind::Claude => &ICON_PROV_CLAUDE,
         ProviderKind::AnthropicByok => &ICON_PROV_ANTHROPIC,
-        ProviderKind::Antigravity => &ICON_PROV_ANTIGRAVITY,
+        ProviderKind::Antigravity => &ICON_PROV_GEMINI,
         ProviderKind::Cursor => &ICON_PROV_CURSOR,
         ProviderKind::OpenCode => &ICON_PROV_OPENCODE,
         ProviderKind::Kiro => &ICON_PROV_KIRO,
@@ -389,7 +407,6 @@ pub(super) fn status_pill(label: &str, color: Color) -> El {
 
 /// 32x32 rounded provider icon tile with official T3 Code brand color.
 pub(super) fn provider_badge(kind: &ProviderKind, active: bool) -> El {
-    let brand = provider_brand_color(kind);
     let is_kiro = matches!(kind, ProviderKind::Kiro);
     row()
         .size(32., 32.)
@@ -410,7 +427,7 @@ pub(super) fn provider_badge(kind: &ProviderKind, active: bool) -> El {
                 hairline()
             },
         )
-        .child(icon(provider_icon(kind), 16.5).color(brand))
+        .child(provider_glyph(kind, 18.))
 }
 
 /// T3 `AgentRowLayout`: official icon tile · clean title + muted detail · crisp right-aligned actions.
