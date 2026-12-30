@@ -46,6 +46,45 @@ pub(super) static ICON_CLOSE: Icon = Icon {
     body: r#"<path d="M4.2 4.2 11.8 11.8M11.8 4.2 4.2 11.8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>"#,
 };
 
+pub(super) static ICON_CHEVRON_RIGHT: Icon = Icon {
+    name: "nucleo-chevron-right",
+    view: 16.,
+    body: r#"<path d="m6.2 4.2 3.8 3.8-3.8 3.8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
+};
+
+pub(super) static ICON_ARROW_DOWN: Icon = Icon {
+    name: "nucleo-arrow-down",
+    view: 16.,
+    body: r#"<path d="M8 3.4v9M4.5 9.2 8 12.6l3.5-3.4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
+};
+
+pub(super) static ICON_SEARCH: Icon = Icon {
+    name: "nucleo-search",
+    view: 16.,
+    body: r#"<circle cx="7.2" cy="7.2" r="4.4" stroke="currentColor" stroke-width="1.4" fill="none"/><path d="m10.6 10.6 2.8 2.8" stroke="currentColor" stroke-width="1.45" stroke-linecap="round"/>"#,
+};
+
+pub(super) static ICON_RERUN: Icon = Icon {
+    name: "nucleo-rerun",
+    view: 16.,
+    body: r#"<path d="M12.6 8a4.6 4.6 0 1 1-1.2-3.1M12.6 3v2.6H10" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
+};
+
+pub(super) static ICON_CMD: Icon = Icon {
+    name: "nucleo-cmd",
+    view: 16.,
+    body: r#"<path d="M5.5 6.5h5v3h-5v-3ZM5.5 6.5V4.8a1.6 1.6 0 1 0-1.6 1.7h1.6Zm5 0V4.8a1.6 1.6 0 1 1 1.6 1.7h-1.6Zm-5 3v1.7a1.6 1.6 0 1 1-1.6-1.7h1.6Zm5 0v1.7a1.6 1.6 0 1 0 1.6-1.7h-1.6Z" stroke="currentColor" stroke-width="1.25" fill="none"/>"#,
+};
+
+/// T3 Code-style thin overlay scrollbar: hidden at rest, fades in only while scrolling
+/// (or hovering/dragging the thumb) and fades out smoothly after 800ms with zero layout shift.
+pub(super) fn t3_scrollbar() -> rune_kit::ScrollBarStyle {
+    rune_kit::ScrollBarStyle::menu_scroll(
+        Color::srgb(0x52525E).alpha(0.55),
+        Color::srgb(0x88889A).alpha(0.88),
+    )
+}
+
 // --- Official T3 Code Provider SVG Icons ---
 
 // OpenAI / Codex official logo (from T3 Code logoPaths.ts, viewBox 100 100 411 411)

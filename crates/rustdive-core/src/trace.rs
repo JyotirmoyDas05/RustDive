@@ -827,6 +827,17 @@ impl TraceStore {
     pub fn get_run(&self, run_id: &str) -> Option<RunTrace> {
         self.inner.read().iter().rev().find(|r| r.run_id == run_id).cloned()
     }
+
+    pub fn remove_run(&self, run_id: &str) -> bool {
+        let mut guard = self.inner.write();
+        let before = guard.len();
+        guard.retain(|r| r.run_id != run_id);
+        guard.len() != before
+    }
+
+    pub fn clear_runs(&self) {
+        self.inner.write().clear();
+    }
 }
 
 #[cfg(test)]

@@ -1,6 +1,7 @@
 //! T3-style Quick-Switch Unified Model, Provider, Account & Effort Popover.
 
 use super::*;
+use rune_kit::ScrollBar;
 
 pub(super) fn overlay(s: &CompanionState, k: &Kit) -> Option<El> {
     if !s.quick_picker_open {
@@ -372,11 +373,13 @@ pub(super) fn overlay(s: &CompanionState, k: &Kit) -> Option<El> {
         .child(search)
         .children(effort_row)
         .child(
-            list.grow(1.)
+            list.key("quick-picker-scroll")
+                .grow(1.)
                 .shrink()
                 .min_h(0.)
                 .scroll(ScrollSpec::default())
-                .clip_rounded(0.),
+                .clip_rounded(0.)
+                .scroll_bar_styled(ui::t3_scrollbar()),
         )
         .child(footer);
 

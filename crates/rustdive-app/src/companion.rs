@@ -1,4 +1,5 @@
 mod accounts;
+mod command_palette;
 mod layout;
 mod providers;
 mod quick_picker;
@@ -297,6 +298,13 @@ pub struct CompanionState {
     auth_flow: Option<AuthFlowState>,
     quick_picker_open: bool,
     quick_picker_filter: TextEdit,
+    palette_open: bool,
+    palette_filter: TextEdit,
+    sidebar_filter: TextEdit,
+    expanded_events: std::collections::HashSet<String>,
+    timeline_scrolled_up: bool,
+    command_history: Vec<String>,
+    history_cursor: Option<usize>,
     signout_confirm: Option<ProviderKind>,
     logging_out: bool,
     account_name: TextEdit,
@@ -378,6 +386,13 @@ impl CompanionState {
             auth_flow: None,
             quick_picker_open: false,
             quick_picker_filter: TextEdit::new(""),
+            palette_open: false,
+            palette_filter: TextEdit::new(""),
+            sidebar_filter: TextEdit::new(""),
+            expanded_events: std::collections::HashSet::new(),
+            timeline_scrolled_up: false,
+            command_history: Vec::new(),
+            history_cursor: None,
             signout_confirm: None,
             logging_out: false,
             account_name: TextEdit::new(""),
@@ -532,6 +547,13 @@ impl CompanionState {
             auth_flow: None,
             quick_picker_open: false,
             quick_picker_filter: TextEdit::new(""),
+            palette_open: false,
+            palette_filter: TextEdit::new(""),
+            sidebar_filter: TextEdit::new(""),
+            expanded_events: std::collections::HashSet::new(),
+            timeline_scrolled_up: false,
+            command_history: Vec::new(),
+            history_cursor: None,
             signout_confirm: None,
             logging_out: false,
             account_name: TextEdit::new(""),
@@ -756,23 +778,90 @@ impl CompanionState {
     }
 
     fn submit_goal(&mut self) {
-        let raw = self.goal_edit.text.trim();
+        let raw = self.goal_edit.text.trim().to_string();
         if raw.is_empty() { return; }
-        if let Some(commands) = rustdive_core::app_command::parse(raw).filter(|_| !self.text_steerer.has_started()) {
+        if self.command_history.last().map(String::as_str) != Some(raw.as_str()) {
+            self.command_history.push(raw.clone());
+        }
+        self.history_cursor = None;
+        if let Some(commands) = rustdive_core::app_command::parse(&raw).filter(|_| !self.text_steerer.has_started()) {
             if let Some(deps) = &self.deps {
                 deps.hub.send_app_commands(&commands);
             }
             self.goal_edit = TextEdit::new("");
             return;
         }
-        if let SteerDecision::Finalize { full, word_count, .. } = self.text_steerer.on_final(raw) {
+        if let SteerDecision::Finalize { full, word_count, .. } = self.text_steerer.on_final(&raw) {
             if let Some(deps) = &self.deps {
                 deps.hub.send(SteerEvent::text_final(full, word_count).in_session(self.text_session));
             }
         }
         self.tab = ActiveTab::Timeline;
+        self.fresh_session = false;
+        self.timeline_scrolled_up = false;
         self.text_session = rustdive_voice::next_session();
         self.goal_edit = TextEdit::new("");
+    }
+
+    pub(super) fn rerun_goal(&mut self, goal: String) {
+        self.goal_edit = TextEdit::new(&goal);
+        self.submit_goal();
+    }
+
+    pub(super) fn cycle_effort(&mut self) {
+        let active_provider = self.providers.iter().find(|p| p.kind == self.cfg_snapshot.provider);
+        let models = active_provider
+            .map(|p| p.models.clone())
+            .filter(|m| !m.is_empty())
+            .unwrap_or_else(|| fallback_models(&self.cfg_snapshot.provider));
+        let mut efforts: Vec<ReasoningEffort> = models
+            .iter()
+            .find(|m| m.id == self.cfg_snapshot.model)
+            .map(|m| {
+                m.supported_efforts
+                    .iter()
+                    .filter_map(|e| ReasoningEffort::from_str_loose(e))
+                    .collect()
+            })
+            .unwrap_or_default();
+        if efforts.is_empty() {
+            efforts = vec![
+                ReasoningEffort::None,
+                ReasoningEffort::Low,
+                ReasoningEffort::Medium,
+                ReasoningEffort::High,
+            ];
+        } else if !efforts.contains(&ReasoningEffort::None) {
+            efforts.insert(0, ReasoningEffort::None);
+        }
+        let idx = efforts
+            .iter()
+            .position(|e| *e == self.cfg_snapshot.reasoning_effort)
+            .unwrap_or(0);
+        let next = efforts[(idx + 1) % efforts.len()];
+        self.cfg_snapshot.reasoning_effort = next;
+        self.commit_config(true);
+        self.prewarm_selected_provider();
+    }
+
+    pub(super) fn delete_run(&mut self, run_id: &str) {
+        if let Some(deps) = &self.deps {
+            deps.harness.traces.remove_run(run_id);
+        }
+        self.runs.retain(|r| r.run_id != run_id);
+        if self.selected_run_id.as_deref() == Some(run_id) {
+            self.selected_run_id = self.runs.last().map(|r| r.run_id.clone());
+        }
+    }
+
+    pub(super) fn clear_history(&mut self) {
+        if let Some(deps) = &self.deps {
+            deps.harness.traces.clear_runs();
+        }
+        self.runs.clear();
+        self.selected_run_id = None;
+        self.expanded_events.clear();
+        self.toast = Some("Cleared task history".into());
     }
 
     fn finish_setup(&mut self, settings: bool) {
@@ -1594,13 +1683,14 @@ pub fn view(s: &CompanionState, cx: &mut Cx<CompanionState>) -> El {
         ActiveTab::Tests => settings::tests::build_tests_pane(s, &k),
     }).children(notice);
     let qp = quick_picker::overlay(s, &k);
+    let pal = command_palette::overlay(s, &k);
     if layout.compact {
-        root.child(content).children(qp)
+        root.child(content).children(qp).children(pal)
     } else {
         let glass = (cx.window_backdrop().is_active() || cfg!(target_os = "macos"))
             && !cx.system_reduced_transparency();
         let sidebar = shell::build_sidebar(s, &k, glass, cfg!(target_os = "macos"));
-        row().w_full().h_full().child(sidebar).child(content).children(qp)
+        row().w_full().h_full().child(sidebar).child(content).children(qp).children(pal)
     }
 }
 
@@ -1655,9 +1745,69 @@ fn short_model(m: &str) -> String {
     m.replace("gemini-4-", "").replace("gemini-", "")
 }
 
-/// Captures a live key chord when interactive shortcut recording is active.
+/// Captures live shortcut recording, Ctrl+K Command Palette, Esc overlay dismissal, and composer ↑/↓ history.
 fn handle_key_capture(s: &mut CompanionState, ev: &KeyEvent, _tx: &mut Tx) -> bool {
     if !s.recording_hotkey {
+        let primary_mod = if cfg!(target_os = "macos") { ev.mods.cmd } else { ev.mods.ctrl };
+        let is_k = matches!(&ev.key, Key::Command(c) if c.eq_ignore_ascii_case(&'k'))
+            || matches!(&ev.key, Key::Text(t) if t.eq_ignore_ascii_case("k"));
+        if primary_mod && !ev.mods.alt && is_k && s.setup_page.is_none() {
+            s.palette_open = !s.palette_open;
+            s.palette_filter = TextEdit::new("");
+            if s.palette_open {
+                s.quick_picker_open = false;
+            }
+            return true;
+        }
+        if ev.key == Key::Escape {
+            if s.palette_open {
+                s.palette_open = false;
+                s.palette_filter = TextEdit::new("");
+                return true;
+            }
+            if s.quick_picker_open {
+                s.quick_picker_open = false;
+                s.quick_picker_filter = TextEdit::new("");
+                return true;
+            }
+        }
+        if s.goal_edit.focused && !s.palette_open && !s.quick_picker_open && s.setup_page.is_none() {
+            let history: Vec<String> = if !s.command_history.is_empty() {
+                s.command_history.clone()
+            } else {
+                s.runs.iter().map(|r| r.goal.clone()).collect()
+            };
+            if !history.is_empty() {
+                if ev.key == Key::Up {
+                    let next = match s.history_cursor {
+                        None => history.len().saturating_sub(1),
+                        Some(i) => i.saturating_sub(1),
+                    };
+                    s.history_cursor = Some(next);
+                    if let Some(cmd) = history.get(next) {
+                        s.goal_edit = TextEdit::new(cmd);
+                        s.goal_edit.focused = true;
+                    }
+                    return true;
+                } else if ev.key == Key::Down {
+                    if let Some(cur) = s.history_cursor {
+                        if cur + 1 < history.len() {
+                            let next = cur + 1;
+                            s.history_cursor = Some(next);
+                            if let Some(cmd) = history.get(next) {
+                                s.goal_edit = TextEdit::new(cmd);
+                                s.goal_edit.focused = true;
+                            }
+                        } else {
+                            s.history_cursor = None;
+                            s.goal_edit = TextEdit::new("");
+                            s.goal_edit.focused = true;
+                        }
+                        return true;
+                    }
+                }
+            }
+        }
         return false;
     }
     #[cfg(target_os = "linux")]

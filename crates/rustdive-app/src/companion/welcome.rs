@@ -1,4 +1,5 @@
 use super::*;
+use rune_kit::ScrollBar;
 
 pub(super) fn speech_label(model: SpeechModel) -> &'static str {
     model.display_name()
@@ -195,8 +196,9 @@ pub(super) fn welcome(s: &CompanionState, page: usize, k: &Kit, window: (f32, f3
         }
     }
     if window.1 < 700. || small {
-        center = col().grow(1.).shrink().min_h(0.).w_full()
-            .scroll(ScrollSpec::default()).clip_rounded(0.).child(center.py(10.));
+        center = col().key("welcome-scroll").grow(1.).shrink().min_h(0.).w_full()
+            .scroll(ScrollSpec::default()).clip_rounded(0.).child(center.py(10.))
+            .scroll_bar_styled(ui::t3_scrollbar());
     }
     let mut dots = row().w_full().h(if small { 40. } else { 68. }).center().gap(6.);
     for i in 0..3 {

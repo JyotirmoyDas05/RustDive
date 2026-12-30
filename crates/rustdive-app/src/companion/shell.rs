@@ -1,4 +1,5 @@
 use super::*;
+use rune_kit::ScrollBar;
 
 pub(super) fn build_custom_titlebar(s: &CompanionState, leading: f32, trailing: f32) -> El {
     #[cfg(not(target_os = "macos"))]
@@ -199,13 +200,23 @@ pub(super) fn build_sidebar(s: &CompanionState, k: &Kit, blurred: bool, has_titl
         .child(nav_item("Timeline", &ICON_TIMELINE, ActiveTab::Timeline, "nav-timeline"))
         .child(nav_item("Settings", &ICON_MODELS, ActiveTab::Models, "nav-models"));
 
-    let mut runs_list = col().w_full().gap(4.);
+    let filter_q = s.sidebar_filter.text.trim().to_ascii_lowercase();
+    let mut runs_list = col().w_full().gap(3.);
     if s.runs.is_empty() {
         runs_list = runs_list.child(text("Your tasks will appear here.")
             .font(inter_style(13., 420.).lh(18.)).color(text_dim()).wrap().px(11.).py(6.));
     }
-    for run in s.runs.iter().rev().take(24) {
+    let mut shown_runs = 0usize;
+    for run in s.runs.iter().rev().take(40) {
+        if !filter_q.is_empty()
+            && !run.goal.to_ascii_lowercase().contains(&filter_q)
+            && !run.model.to_ascii_lowercase().contains(&filter_q)
+        {
+            continue;
+        }
+        shown_runs += 1;
         let id = run.run_id.clone();
+        let del_id = id.clone();
         let selected = !s.fresh_session && s.tab == ActiveTab::Timeline && s.selected_run_id.as_ref() == Some(&id);
         let count = run.events.iter().filter(|e| e.kind == TraceEventKind::RunStarted).count();
         let label = if count > 1 { format!("{count} commands") } else { short_model(&run.model) };
@@ -214,21 +225,43 @@ pub(super) fn build_sidebar(s: &CompanionState, k: &Kit, blurred: bool, has_titl
             .unwrap_or_else(|| status.into());
         runs_list = runs_list.child(
             row().key(format!("run-{id}")).role("button").label(format!("{status} · {}", run.goal))
-                .w_full().px(11.).py(10.).gap(10.).radius(9.)
-                .fill(if selected { text_primary().alpha(0.065) } else { Color::TRANSPARENT })
+                .w_full().px(10.).py(8.).gap(8.).radius(9.).items_center()
+                .fill(if selected { text_primary().alpha(0.075) } else { Color::TRANSPARENT })
                 .hover(text_primary().alpha(0.10))
                 .on_press(move |s: &mut CompanionState| {
                     s.menu_open = false;
                     s.fresh_session = false;
                     s.selected_run_id = Some(id.clone());
+                    s.timeline_scrolled_up = false;
                     s.tab = ActiveTab::Timeline;
                 })
-                .child(el().size(6., 6.).mt(6.).radius(3.).fill(run_color(run.success)))
-                .child(col().grow(1.).shrink().min_w(0.).gap(4.)
-                    .child(text(run.goal.clone()).truncate().font(inter_style(13.5, 500.).lh(18.))
+                .child(el().size(6., 6.).radius(3.).fill(run_color(run.success)))
+                .child(col().grow(1.).shrink().min_w(0.).gap(2.5)
+                    .child(text(run.goal.clone()).truncate().font(inter_style(13., 500.).lh(17.))
                         .color(if selected { text_primary() } else { text_muted() }))
                     .child(text(format!("{label}  ·  {duration}")).truncate()
-                        .font(inter_style(12., 420.).lh(16.)).color(text_dim()))),
+                        .font(inter_style(11.5, 420.).lh(15.)).color(text_dim())))
+                .child(
+                    row()
+                        .key(format!("del-run-{del_id}"))
+                        .role("button")
+                        .label("Delete task")
+                        .size(22., 22.)
+                        .radius(6.)
+                        .center()
+                        .hover(ui::rose().alpha(0.16))
+                        .on_press(move |s: &mut CompanionState| s.delete_run(&del_id))
+                        .child(icon(&ui::ICON_CLOSE, 11.).color(text_dim())),
+                ),
+        );
+    }
+    if !s.runs.is_empty() && shown_runs == 0 {
+        runs_list = runs_list.child(
+            text("No matching tasks.")
+                .font(inter_style(12., 420.).lh(16.))
+                .color(text_dim())
+                .px(10.)
+                .py(6.),
         );
     }
 
@@ -292,6 +325,67 @@ pub(super) fn build_sidebar(s: &CompanionState, k: &Kit, blurred: bool, has_titl
     } else {
         col().gradient(bg_surface(), bg_sidebar())
     };
+    let recent_header = row()
+        .w_full()
+        .px(20.)
+        .pt(18.)
+        .pb(6.)
+        .items_center()
+        .justify_between()
+        .child(
+            text("Recent activity")
+                .font(inter_style(12., 540.).lh(16.))
+                .color(text_dim()),
+        )
+        .children((!s.runs.is_empty()).then(|| {
+            row()
+                .key("sidebar-clear-history")
+                .role("button")
+                .label("Clear history")
+                .px(6.)
+                .py(2.)
+                .radius(5.)
+                .hover(ui::rose().alpha(0.14))
+                .on_press(|s: &mut CompanionState| s.clear_history())
+                .child(
+                    text("Clear")
+                        .font(inter_style(11., 500.).lh(14.))
+                        .color(text_dim()),
+                )
+        }));
+
+    let search_bar = (!s.runs.is_empty()).then(|| {
+        row()
+            .w_full()
+            .px(12.)
+            .pb(6.)
+            .child(
+                row()
+                    .w_full()
+                    .h(30.)
+                    .px(9.)
+                    .gap(7.)
+                    .radius(8.)
+                    .items_center()
+                    .fill(ui::surface_tile())
+                    .border(1., ui::hairline())
+                    .child(icon(&ui::ICON_SEARCH, 12.5).color(text_dim()))
+                    .child(
+                        el().grow(1.).shrink().min_w(0.).child(
+                            TextInput::new(&s.sidebar_filter)
+                                .width(None)
+                                .height(26.)
+                                .plain()
+                                .text_style(inter_style(12., 440.).lh(15.))
+                                .placeholder("Filter tasks…")
+                                .on_edit(|s: &mut CompanionState| &mut s.sidebar_filter)
+                                .label("Filter recent tasks")
+                                .build(k),
+                        ),
+                    ),
+            )
+    });
+
     sidebar
         .key("sidebar")
         .w(layout::SIDEBAR)
@@ -300,15 +394,18 @@ pub(super) fn build_sidebar(s: &CompanionState, k: &Kit, blurred: bool, has_titl
         .children(titlebar)
         .child(brand)
         .child(nav)
-        .child(text("Recent activity").px(23.).pt(24.).pb(9.)
-            .font(inter_style(12.5, 520.).lh(17.)).color(text_dim()))
+        .child(recent_header)
+        .children(search_bar)
         .child(
             runs_list
+                .key("sidebar-runs-scroll")
                 .px(12.)
                 .grow(1.0)
                 .shrink()
                 .min_h(0.0)
-                .scroll(ScrollSpec::default()).clip_rounded(0.),
+                .scroll(ScrollSpec::default())
+                .clip_rounded(0.)
+                .scroll_bar_styled(ui::t3_scrollbar()),
         )
         .child(footer)
 }

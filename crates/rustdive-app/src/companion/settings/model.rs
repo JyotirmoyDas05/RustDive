@@ -1,4 +1,5 @@
 use super::super::*;
+use rune_kit::ScrollBar;
 
 pub(crate) fn build_models_pane(s: &CompanionState, k: &Kit, stack: bool) -> El {
     let inset = if stack { 16. } else { 32. };
@@ -88,7 +89,8 @@ pub(crate) fn build_models_pane(s: &CompanionState, k: &Kit, stack: bool) -> El 
         };
     let body = col().key(format!("settings-content-{}", s.settings_page)).w_full()
         .grow(1.).shrink().min_h(0.).scroll(ScrollSpec::default()).clip_rounded(0.).px(inset).py(20.)
-        .items_center().child(page.w_full().max_w(960.));
+        .items_center().child(page.w_full().max_w(960.))
+        .scroll_bar_styled(ui::t3_scrollbar());
     col().grow(1.).shrink().min_h(0.).w_full()
         .child(col().px(inset).pt(12.).gap(12.).w_full().child(header).child(tabs))
         .child(body)
