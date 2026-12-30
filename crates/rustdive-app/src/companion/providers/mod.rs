@@ -179,13 +179,16 @@ pub(super) fn provider_button(s: &CompanionState, p: &ProviderStatus, k: &Kit, p
         };
         let command = old.update_command.clone();
         return Button::new(label)
-            .variant(ButtonVariant::Neutral)
+            .control_size(ControlSize::Small)
+            .skin(ui::warning_skin(k))
             .on_press(move |s: &mut CompanionState| {
                 s.copy_text(&command, "update command");
                 // The welcome screen has no toast.
                 s.connection_note = s.toast.as_ref().map(|t| format!("{t}. Run it in a terminal: {command}"));
             })
             .build(k)
+            .radius(7.)
+            .press_scale(0.97)
             .key(format!("{prefix}-update-{}", p.id));
     }
     let installed = p.installed;
@@ -214,35 +217,196 @@ pub(super) fn provider_button(s: &CompanionState, p: &ProviderStatus, k: &Kit, p
         .key(format!("{prefix}-{}", p.id))
 }
 
-pub(super) fn provider_settings(s: &CompanionState, k: &Kit, stack: bool) -> El {
-    let mut roster = col().w_full();
-    for p in &s.providers {
-        let (status, color) = if p.kind.is_byok() {
-            ("Built in", text_muted())
-        } else if p.needs_update().is_some() {
-            ("Outdated", warning_color())
-        } else if p.signed_in == Some(true) {
-            ("Signed in", success_color())
-        } else if p.installed {
-            ("Installed", text_muted())
-        } else {
-            ("Optional", text_dim())
-        };
-        let name = s.cfg_snapshot.account(&p.kind)
-            .map(|a| format!("{} · {}", p.short_label, a.name)).unwrap_or_else(|| p.label.clone());
-        let detail = format!("{}  ·  {} model{}", p.protocol, p.models.len(), if p.models.len() == 1 { "" } else { "s" });
-        let summary = col().gap(4.)
-            .child(text(name.clone()).truncate().help(name).font(inter_style(14., 520.)).color(text_primary()))
-            .child(text(detail).truncate().font(inter_style(12.5, 420.)).color(text_dim()));
-        let summary = if stack { summary.w_full() } else { summary.grow(1.).shrink().min_w(0.) };
-        let actions = row().items_center().gap(12.).flex_wrap()
-            .child(pill_badge(status, color)).child(accounts::controls(s, p, k, "roster"));
-        let line = if stack { col().child(summary).child(actions.w_full()) }
-            else { row().items_center().child(summary).child(actions) };
-        roster = roster.child(line.key(format!("roster-{}", p.id))
-            .w_full().py(13.).gap(10.).border_sides([1., 0., 0., 0.], border_subtle()));
+/// T3-style guided auth state banner (used on both Welcome and Settings → Providers).
+pub(super) fn auth_flow_banner(s: &CompanionState, k: &Kit) -> Option<El> {
+    let flow = s.auth_flow.as_ref()?;
+    let base_name = flow.kind.short_name();
+    let name = flow
+        .account_id
+        .and_then(|id| s.cfg_snapshot.accounts.iter().find(|a| a.id == id))
+        .map(|a| format!("{base_name} ({})", a.name))
+        .unwrap_or_else(|| base_name.to_string());
+    let kind = flow.kind.clone();
+    let cmd = flow.command_hint.clone();
+    match &flow.phase {
+        AuthFlowPhase::Installing => Some(ui::status_banner(
+            accent(),
+            format!("Installing {name} CLI…"),
+            Some("RustDive will launch sign-in automatically as soon as installation completes.".into()),
+            None,
+            "auth-flow-installing",
+        )),
+        AuthFlowPhase::WaitingForBrowser => Some(ui::status_banner(
+            accent(),
+            format!("Complete {name} sign-in in your browser"),
+            Some(format!("If a browser didn't open, copy and run `{cmd}` in a terminal.")),
+            Some(ui::t3_outline_btn(
+                "Copy command",
+                k,
+                false,
+                move |s: &mut CompanionState| s.copy_text(&cmd, "login command"),
+                "auth-flow-copy-cmd",
+            )),
+            "auth-flow-waiting",
+        )),
+        AuthFlowPhase::Verifying => Some(ui::status_banner(
+            accent(),
+            format!("Verifying {name} subscription…"),
+            Some("Checking account status and discovering available models.".into()),
+            None,
+            "auth-flow-verifying",
+        )),
+        AuthFlowPhase::Ready => {
+            let email = s
+                .providers
+                .iter()
+                .find(|p| p.kind == kind)
+                .and_then(|p| p.account_email.as_deref());
+            let detail = match email {
+                Some(e) => format!("Signed in as {e}. Live models are ready to use."),
+                None => "Signed in and ready to use.".into(),
+            };
+            Some(ui::status_banner(
+                ui::emerald(),
+                format!("{name} is ready"),
+                Some(detail),
+                Some(
+                    Button::new("Dismiss")
+                        .variant(ButtonVariant::GhostMuted)
+                        .control_size(ControlSize::Small)
+                        .on_press(|s: &mut CompanionState| s.auth_flow = None)
+                        .build(k)
+                        .key("auth-flow-dismiss"),
+                ),
+                "auth-flow-ready",
+            ))
+        }
+        AuthFlowPhase::Failed(err) => {
+            let retry_installed = s.providers.iter().any(|p| p.kind == kind && p.installed);
+            let retry_kind = kind.clone();
+            let actions = row()
+                .gap(6.)
+                .items_center()
+                .child(ui::t3_outline_btn(
+                    "Copy command",
+                    k,
+                    false,
+                    move |s: &mut CompanionState| s.copy_text(&cmd, "login command"),
+                    "auth-flow-fail-copy",
+                ))
+                .child(ui::t3_primary_btn(
+                    "Retry",
+                    k,
+                    s.connecting.is_some(),
+                    move |s: &mut CompanionState| s.connect_provider(retry_kind.clone(), retry_installed, false),
+                    "auth-flow-fail-retry",
+                ));
+            Some(ui::status_banner(
+                ui::rose(),
+                format!("{name} sign-in didn't finish"),
+                Some(err.clone()),
+                Some(actions),
+                "auth-flow-failed",
+            ))
+        }
     }
-    let roster_card = col().w_full().gap(14.).child(accounts::panel(s, k));
+}
+
+pub(super) fn provider_settings(s: &CompanionState, k: &Kit, stack: bool) -> El {
+    let mut roster = col().w_full().gap(4.);
+    let mut quota_warning: Option<El> = None;
+
+    for p in &s.providers {
+        let is_active = p.kind == s.cfg_snapshot.provider;
+        let name = s
+            .cfg_snapshot
+            .account(&p.kind)
+            .map(|a| format!("{} · {}", p.short_label, a.name))
+            .unwrap_or_else(|| p.label.clone());
+        let email_badge = p.account_email.as_deref().map(|email| {
+            ui::status_pill(email, text_muted())
+        });
+        let detail = format!(
+            "{}  ·  {} model{}{}",
+            p.protocol,
+            p.models.len(),
+            if p.models.len() == 1 { "" } else { "s" },
+            if p.source != "presets" {
+                format!(" ({})", p.source)
+            } else {
+                String::new()
+            }
+        );
+
+        let status_el = if p.kind.is_byok() {
+            ui::status_pill("API Key", text_muted())
+        } else if p.needs_update().is_some() {
+            ui::status_pill("Update CLI", ui::amber())
+        } else if p.signed_in == Some(true) {
+            ui::ready_mark("Ready")
+        } else if p.installed {
+            ui::status_pill("Sign in", ui::amber())
+        } else {
+            ui::status_pill("Optional", text_dim())
+        };
+
+        let trailing = row()
+            .items_center()
+            .gap(8.)
+            .flex_wrap()
+            .child(status_el)
+            .child(accounts::controls(s, p, k, "roster"));
+
+        let mut item = col().w_full().child(ui::agent_row(
+            &p.kind,
+            name,
+            email_badge,
+            detail,
+            trailing,
+            is_active,
+            format!("roster-{}", p.id),
+        ));
+
+        // Live subscription quota & usage bars when available (Codex / Claude)
+        if let Some(limits) = &p.usage_limits {
+            if !limits.windows.is_empty() {
+                let mut meters = row().w_full().flex_wrap().gap(16.).px(52.).pb(8.);
+                for w in &limits.windows {
+                    meters = meters.child(ui::usage_meter(
+                        &w.label,
+                        w.used_percent,
+                        w.resets_in.as_deref(),
+                        if stack { 200. } else { 220. },
+                    ));
+                    if is_active && w.used_percent >= 85 && quota_warning.is_none() {
+                        quota_warning = Some(ui::status_banner(
+                            ui::amber(),
+                            format!("{} {} limit is at {}%", p.short_label, w.label, w.used_percent),
+                            Some("Switch to another account or provider from the quick switcher to avoid interruptions.".into()),
+                            Some(ui::t3_outline_btn(
+                                "Switch account",
+                                k,
+                                false,
+                                |s: &mut CompanionState| s.quick_picker_open = true,
+                                "quota-warn-switch",
+                            )),
+                            "quota-warning-banner",
+                        ));
+                    }
+                }
+                item = item.child(meters);
+            }
+        }
+
+        roster = roster.child(item);
+    }
+
+    let roster_card = col()
+        .w_full()
+        .gap(14.)
+        .children(auth_flow_banner(s, k))
+        .children(quota_warning)
+        .child(accounts::panel(s, k));
     #[cfg(target_os = "linux")]
     let roster_card = roster_card.child(super::jev::panel(s, k, stack));
     roster_card

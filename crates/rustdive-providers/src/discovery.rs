@@ -1,5 +1,5 @@
 use crate::cli_version::{CliVersion, OutdatedCli, check_version};
-use crate::types::{ModelInfo, ProviderStatus};
+use crate::types::{ModelInfo, ProviderStatus, ProviderUsageLimits, UsageWindow};
 use rustdive_core::ProviderKind;
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -461,6 +461,12 @@ async fn account_status(
         }
     }
 
+    let usage_limits = if installed && outdated.is_none() && signed_in != Some(false) {
+        probe_usage_limits(&kind, id)
+    } else {
+        None
+    };
+
     ProviderStatus {
         id: kind.id().to_string(),
         label: kind.display_name().to_string(),
@@ -471,6 +477,7 @@ async fn account_status(
         outdated,
         signed_in,
         account_email: login.and_then(|v|v.1),
+        usage_limits,
         login_command: login_command_for_provider(&kind).to_string(),
         protocol: protocol_for_provider(&kind).to_string(),
         supports_effort,
@@ -482,16 +489,195 @@ async fn account_status(
     }
 }
 
+/// Preserves last-known-good live models, auth email, and quota windows across transient probes.
+pub fn merge_resilient_status(prev: Option<&ProviderStatus>, mut fresh: ProviderStatus) -> ProviderStatus {
+    let Some(prev) = prev else { return fresh };
+    if !fresh.installed {
+        return fresh;
+    }
+    if fresh.signed_in.is_none() && prev.signed_in.is_some() {
+        fresh.signed_in = prev.signed_in;
+    }
+    if fresh.account_email.is_none() && fresh.signed_in == Some(true) {
+        fresh.account_email = prev.account_email.clone();
+    }
+    if fresh.source == "presets" && prev.source != "presets" && !prev.models.is_empty() && fresh.signed_in != Some(false) {
+        fresh.models = prev.models.clone();
+        fresh.source = prev.source.clone();
+    }
+    if fresh.usage_limits.is_none() && fresh.signed_in != Some(false) {
+        fresh.usage_limits = prev.usage_limits.clone();
+    }
+    fresh
+}
+
+fn format_reset_delta(epoch_secs: i64) -> Option<String> {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?
+        .as_secs() as i64;
+    let diff = epoch_secs - now;
+    if diff <= 0 {
+        return Some("soon".into());
+    }
+    let mins = diff / 60;
+    let hours = mins / 60;
+    let days = hours / 24;
+    if days > 0 {
+        Some(format!("{days}d {}h", hours % 24))
+    } else if hours > 0 {
+        Some(format!("{hours}h {}m", mins % 60))
+    } else {
+        Some(format!("{}m", mins.max(1)))
+    }
+}
+
+/// Best-effort local quota reader (Codex session logs / Claude stats) without network stalls.
+fn probe_usage_limits(kind: &ProviderKind, id: Option<uuid::Uuid>) -> Option<ProviderUsageLimits> {
+    match kind {
+        ProviderKind::Codex => probe_codex_usage_limits(id),
+        ProviderKind::Claude => probe_claude_usage_limits(id),
+        _ => None,
+    }
+}
+
+fn probe_codex_usage_limits(id: Option<uuid::Uuid>) -> Option<ProviderUsageLimits> {
+    let base = if let Some(uid) = id {
+        rustdive_core::AppConfig::config_path()
+            .with_file_name("accounts")
+            .join("codex")
+            .join(uid.to_string())
+    } else {
+        std::env::var_os("CODEX_HOME")
+            .map(PathBuf::from)
+            .or_else(|| dirs_home().map(|h| h.join(".codex")))?
+    };
+    let sessions_dir = base.join("sessions");
+    let newest = newest_jsonl_file(&sessions_dir, 3)?;
+    let raw = std::fs::read_to_string(&newest).ok()?;
+    for line in raw.lines().rev().take(200) {
+        if !line.contains("rate_limits") {
+            continue;
+        }
+        let Ok(val) = serde_json::from_str::<Value>(line) else { continue };
+        let rl = val
+            .pointer("/payload/rate_limits")
+            .or_else(|| val.pointer("/rate_limits"));
+        let Some(rl) = rl else { continue };
+        let mut windows = Vec::new();
+        if let Some(p) = rl.get("primary") {
+            if let Some(pct) = p.get("used_percent").and_then(Value::as_f64) {
+                let resets_in = p.get("resets_at").and_then(Value::as_i64).and_then(format_reset_delta);
+                windows.push(UsageWindow {
+                    label: "Session (5h)".into(),
+                    used_percent: pct.round().clamp(0., 100.) as u8,
+                    resets_in,
+                });
+            }
+        }
+        if let Some(s) = rl.get("secondary") {
+            if let Some(pct) = s.get("used_percent").and_then(Value::as_f64) {
+                let resets_in = s.get("resets_at").and_then(Value::as_i64).and_then(format_reset_delta);
+                windows.push(UsageWindow {
+                    label: "Weekly".into(),
+                    used_percent: pct.round().clamp(0., 100.) as u8,
+                    resets_in,
+                });
+            }
+        }
+        if !windows.is_empty() {
+            let plan_label = rl
+                .get("plan_type")
+                .and_then(Value::as_str)
+                .map(|s| s.to_string());
+            return Some(ProviderUsageLimits { plan_label, windows });
+        }
+    }
+    None
+}
+
+fn probe_claude_usage_limits(id: Option<uuid::Uuid>) -> Option<ProviderUsageLimits> {
+    let base = if let Some(uid) = id {
+        rustdive_core::AppConfig::config_path()
+            .with_file_name("accounts")
+            .join("claude")
+            .join(uid.to_string())
+    } else {
+        std::env::var_os("CLAUDE_CONFIG_DIR")
+            .map(PathBuf::from)
+            .or_else(|| dirs_home().map(|h| h.join(".claude")))?
+    };
+    let path = base.join("rate_limits.json");
+    let raw = std::fs::read_to_string(&path).ok()?;
+    let val = serde_json::from_str::<Value>(&raw).ok()?;
+    let mut windows = Vec::new();
+    for (key, label) in [("five_hour", "Session (5h)"), ("seven_day", "Weekly")] {
+        if let Some(obj) = val.get(key) {
+            if let Some(pct) = obj.get("utilization").or_else(|| obj.get("used_percent")).and_then(Value::as_f64) {
+                let pct_norm = if pct <= 1.0 && obj.get("utilization").is_some() { pct * 100.0 } else { pct };
+                let resets_in = obj
+                    .get("resets_at")
+                    .and_then(Value::as_i64)
+                    .and_then(format_reset_delta);
+                windows.push(UsageWindow {
+                    label: label.into(),
+                    used_percent: pct_norm.round().clamp(0., 100.) as u8,
+                    resets_in,
+                });
+            }
+        }
+    }
+    if windows.is_empty() {
+        None
+    } else {
+        Some(ProviderUsageLimits {
+            plan_label: val.get("plan").and_then(Value::as_str).map(String::from),
+            windows,
+        })
+    }
+}
+
+fn dirs_home() -> Option<PathBuf> {
+    std::env::var_os("USERPROFILE")
+        .or_else(|| std::env::var_os("HOME"))
+        .map(PathBuf::from)
+}
+
+fn newest_jsonl_file(dir: &Path, depth: usize) -> Option<PathBuf> {
+    let entries = std::fs::read_dir(dir).ok()?;
+    let mut best: Option<(std::time::SystemTime, PathBuf)> = None;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(meta) = entry.metadata() else { continue };
+        let candidate = if meta.is_dir() && depth > 0 {
+            newest_jsonl_file(&path, depth - 1)
+                .and_then(|p| std::fs::metadata(&p).ok().and_then(|m| m.modified().ok()).map(|t| (t, p)))
+        } else if meta.is_file() && path.extension().is_some_and(|e| e == "jsonl") {
+            meta.modified().ok().map(|t| (t, path))
+        } else {
+            None
+        };
+        if let Some((t, p)) = candidate {
+            if best.as_ref().is_none_or(|(bt, _)| t > *bt) {
+                best = Some((t, p));
+            }
+        }
+    }
+    best.map(|(_, p)| p)
+}
+
 /// `last` is the previous result, or empty on first discovery. See `discover_provider`.
 pub async fn probe_all_providers(live_discover: bool, last: &[ProviderStatus]) -> Vec<ProviderStatus> {
     let cfg = rustdive_core::AppConfig::load();
     let mut handles = Vec::new();
     for kind in ProviderKind::all().iter().cloned() {
         let id = cfg.account_id(&kind);
-        let known = last.iter().find(|p| p.kind == kind).and_then(|p| p.outdated.clone());
+        let prev = last.iter().find(|p| p.kind == kind).cloned();
+        let known = prev.as_ref().and_then(|p| p.outdated.clone());
         handles.push(tokio::spawn(async move {
             let exe = resolve_executable(command_for_provider(&kind));
-            account_status(kind, exe, live_discover, id, known).await
+            let fresh = account_status(kind, exe, live_discover, id, known).await;
+            merge_resilient_status(prev.as_ref(), fresh)
         }));
     }
     let mut out = Vec::new();

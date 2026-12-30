@@ -61,11 +61,11 @@ impl CompanionState {
 
     fn refresh_account(&mut self, kind: &ProviderKind) {
         if let Some(p) = self.providers.iter_mut().find(|p| &p.kind == kind) {
+            // Keep last-known-good models; only re-probe auth/email for the newly selected profile.
             p.signed_in = None;
-            p.models = fallback_models(kind);
+            p.account_email = None;
+            p.usage_limits = None;
         }
-        // A new account must be able to sign in without waiting for every
-        // provider's model catalog to connect.
         self.trigger_provider_discovery(false);
     }
 
@@ -100,8 +100,16 @@ impl CompanionState {
             self.toast =
                 Some("Enter the endpoint, access key and model, then test the connection.".into());
         } else {
-            self.connection_note =
-                Some("Account added. Select Sign in to connect it in the provider window.".into());
+            let installed = self
+                .providers
+                .iter()
+                .any(|p| p.kind == kind && p.installed);
+            if self.deps.is_some() {
+                self.connect_provider(kind, installed, false);
+            } else {
+                self.connection_note =
+                    Some("Account added. Sign in to connect it in the provider window.".into());
+            }
         }
     }
 
@@ -166,10 +174,17 @@ pub(super) fn controls(s: &CompanionState, p: &ProviderStatus, k: &Kit, prefix: 
             } else {
                 "Sign out"
             })
-            .variant(ButtonVariant::Neutral)
+            .control_size(ControlSize::Small)
+            .skin(if confirm {
+                ui::destructive_skin(k)
+            } else {
+                ui::outline_skin(k)
+            })
             .disabled(busy || s.discovering_providers)
             .on_press(move |s: &mut CompanionState| s.connect_provider(kind.clone(), true, true))
             .build(k)
+            .radius(7.)
+            .press_scale(0.97)
             .key(format!("{prefix}-out-{}", p.id)),
         );
     }
@@ -182,6 +197,11 @@ pub(super) fn picker(s: &CompanionState, k: &Kit, kind: &ProviderKind, prefix: &
         return el();
     }
     let current = s.cfg_snapshot.account_id(kind);
+    let active_email = s
+        .providers
+        .iter()
+        .find(|p| &p.kind == kind && p.signed_in == Some(true))
+        .and_then(|p| p.account_email.as_deref());
     for (id, name) in std::iter::once((None, "Default")).chain(
         s.cfg_snapshot
             .accounts
@@ -190,9 +210,15 @@ pub(super) fn picker(s: &CompanionState, k: &Kit, kind: &ProviderKind, prefix: &
             .map(|a| (Some(a.id), a.name.as_str())),
     ) {
         let pk = kind.clone();
+        let is_active = id == current;
+        let label = match (is_active, active_email) {
+            (true, Some(email)) => format!("{name} · {email}"),
+            _ => name.to_owned(),
+        };
         choices = choices.child(
-            Button::new(name.to_owned())
-                .variant(if id == current {
+            Button::new(label)
+                .control_size(ControlSize::Small)
+                .variant(if is_active {
                     ButtonVariant::Contrast
                 } else {
                     ButtonVariant::Neutral
@@ -200,6 +226,8 @@ pub(super) fn picker(s: &CompanionState, k: &Kit, kind: &ProviderKind, prefix: &
                 .disabled(s.connecting.is_some() || s.live_status.running)
                 .on_press(move |s: &mut CompanionState| s.choose_account(pk.clone(), id))
                 .build(k)
+                .radius(7.)
+                .press_scale(0.97)
                 .key(format!("{prefix}-{}-{id:?}", kind.id())),
         );
     }
@@ -299,10 +327,17 @@ pub(super) fn panel(s: &CompanionState, k: &Kit) -> El {
                 } else {
                     "Remove"
                 })
+                .control_size(ControlSize::Small)
                 .disabled(busy)
-                .variant(ButtonVariant::Neutral)
+                .skin(if s.remove_confirm {
+                    ui::destructive_skin(k)
+                } else {
+                    ui::outline_skin(k)
+                })
                 .on_press(|s: &mut CompanionState| s.remove_account())
                 .build(k)
+                .radius(7.)
+                .press_scale(0.97)
                 .key("remove-account"),
             );
         }

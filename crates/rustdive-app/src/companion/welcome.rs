@@ -71,31 +71,120 @@ pub(super) fn welcome(s: &CompanionState, page: usize, k: &Kit, window: (f32, f3
                 .child(next(if s.voice_ui.ready { "Continue" } else { "Continue with text" }, "voice-next", 2));
         }
         _ => {
-            let mut choices = if small { col() } else { row() }.gap(10.).items_center();
-            for provider in s.providers.iter().filter(|p| matches!(p.kind, ProviderKind::Antigravity | ProviderKind::Codex)) {
-                choices = choices.child(providers::provider_button(s, provider, k, "welcome"));
+            const PRIMARY_PROVIDERS: [ProviderKind; 5] = [
+                ProviderKind::Codex,
+                ProviderKind::Claude,
+                ProviderKind::Antigravity,
+                ProviderKind::Cursor,
+                ProviderKind::OpenCode,
+            ];
+            let mut checklist = col()
+                .w_full()
+                .max_w(580.)
+                .px(10.)
+                .py(10.)
+                .gap(4.)
+                .radius(14.)
+                .fill(ui::surface_card())
+                .border(1., ui::hairline());
+
+            for kind in &PRIMARY_PROVIDERS {
+                if let Some(p) = s.providers.iter().find(|p| &p.kind == kind) {
+                    let is_ready = p.signed_in == Some(true);
+                    let is_busy = s.connecting.as_ref() == Some(&p.kind);
+                    let email_badge = p.account_email.as_deref().map(|e| ui::status_pill(e, text_muted()));
+                    let detail = if let Some(old) = p.needs_update() {
+                        old.message(p.kind.short_name())
+                    } else if is_busy {
+                        if p.installed {
+                            "Waiting for sign-in in browser…".into()
+                        } else {
+                            "Installing CLI…".into()
+                        }
+                    } else if is_ready {
+                        format!("{} · {} models ready", p.protocol, p.models.len())
+                    } else if p.installed {
+                        "CLI detected · Sign in with your subscription".into()
+                    } else if crate::dependencies::package(&p.kind).is_some() {
+                        "Not installed · 1-click install & sign in".into()
+                    } else {
+                        "Not installed · Open setup guide".into()
+                    };
+                    let trailing = if is_ready {
+                        ui::ready_mark("Ready")
+                    } else {
+                        providers::provider_button(s, p, k, "welcome")
+                    };
+                    checklist = checklist.child(ui::agent_row(
+                        &p.kind,
+                        p.short_label.clone(),
+                        email_badge,
+                        detail,
+                        trailing,
+                        p.kind == s.cfg_snapshot.provider && p.installed,
+                        format!("welcome-row-{}", p.id),
+                    ));
+                }
             }
-            let selected = s.providers.iter().find(|p| p.kind == s.cfg_snapshot.provider && p.installed);
-            center = center.child(logo(84.)).child(heading("You’re in control."))
-                .child(note(&format!("{} toggles the microphone. {} ends the task.", s.cfg_snapshot.hotkeys.toggle_notch,
-                    if s.cfg_snapshot.hide_notch { "Esc" } else { "Stop on the notch" })))
-                .child(note("Try saying “Open YouTube” or type a task."))
-                .child(el().h(12.))
-                .child(note(&format!("{}  ·  {}", s.cfg_snapshot.model_pill_label(),
-                    match selected {
-                        Some(p) if p.needs_update().is_some() => "Update needed",
-                        Some(_) => "Provider detected",
-                        None => "Choose one provider to get started",
-                    })))
-                .child(choices)
-                .child(text(s.connection_note.clone().unwrap_or_else(|| welcome_note(&s.providers)))
-                    .w(content_width.min(560.)).wrap().align(rune::Align::Center)
-                    .font(inter_style(13., 420.).lh(19.)).color(text_muted()))
-                .child(row().w_full().flex_wrap().gap(12.).center()
-                    .child(Button::new("Choose model").variant(ButtonVariant::Neutral).control_size(ControlSize::Large)
-                        .on_press(|s: &mut CompanionState| s.finish_setup(true)).build(k).key("choose-model"))
-                    .child(Button::new("Open RustDive").variant(ButtonVariant::Contrast).control_size(ControlSize::Large)
-                        .on_press(|s: &mut CompanionState| s.finish_setup(false)).build(k).key("finish")));
+
+            let ready_count = PRIMARY_PROVIDERS
+                .iter()
+                .filter(|kind| s.providers.iter().any(|p| &p.kind == *kind && p.signed_in == Some(true)))
+                .count();
+            let status_summary = if ready_count > 0 {
+                format!("{ready_count} subscription provider{} ready · {}", if ready_count == 1 { "" } else { "s" }, s.cfg_snapshot.model_pill_label())
+            } else {
+                "Connect any subscription below to get started (no API key needed)".into()
+            };
+
+            center = center
+                .child(logo(68.))
+                .child(heading("Connect your AI subscription"))
+                .child(note(&status_summary))
+                .child(el().h(4.))
+                .child(checklist)
+                .children(providers::auth_flow_banner(s, k).map(|b| b.w_full().max_w(580.)))
+                .children(
+                    s.connection_note
+                        .as_ref()
+                        .filter(|_| s.auth_flow.is_none())
+                        .map(|n| {
+                            text(n.clone())
+                                .w(content_width.min(560.))
+                                .wrap()
+                                .align(rune::Align::Center)
+                                .font(inter_style(12.5, 420.).lh(18.))
+                                .color(text_muted())
+                        }),
+                )
+                .child(
+                    row()
+                        .w_full()
+                        .flex_wrap()
+                        .gap(10.)
+                        .center()
+                        .pt(6.)
+                        .child(
+                            Button::new("Choose model")
+                                .variant(ButtonVariant::Neutral)
+                                .control_size(ControlSize::Large)
+                                .on_press(|s: &mut CompanionState| s.finish_setup(true))
+                                .build(k)
+                                .radius(8.)
+                                .press_scale(0.97)
+                                .key("choose-model"),
+                        )
+                        .child(
+                            Button::new("Open RustDive")
+                                .variant(ButtonVariant::Contrast)
+                                .control_size(ControlSize::Large)
+                                .on_press(|s: &mut CompanionState| s.finish_setup(false))
+                                .build(k)
+                                .radius(8.)
+                                .press_scale(0.97)
+                                .key("finish"),
+                        ),
+                );
         }
     }
     if window.1 < 700. || small {
@@ -115,21 +204,6 @@ pub(super) fn welcome(s: &CompanionState, page: usize, k: &Kit, window: (f32, f3
             .child(Button::new("Skip setup").variant(ButtonVariant::GhostMuted)
                 .on_press(|s: &mut CompanionState| s.finish_setup(false)).build(k).key("intro-skip")))
         .child(center).child(dots)
-}
-
-/// Explains the provider buttons on the welcome screen.
-pub(super) fn welcome_note(providers: &[ProviderStatus]) -> String {
-    let offered = || providers.iter().filter(|p| matches!(p.kind, ProviderKind::Antigravity | ProviderKind::Codex));
-    let updates: Vec<_> = offered()
-        .filter_map(|p| Some(p.needs_update()?.message(p.kind.short_name())))
-        .collect();
-    if !updates.is_empty() {
-        updates.join("\n")
-    } else if offered().all(|p| p.installed) {
-        "Sign in with your own account.".into()
-    } else {
-        format!("{} Sign in with your own account.", crate::dependencies::INSTALL_NOTE)
-    }
 }
 
 pub(super) fn speech_model_banner(s: &CompanionState, k: &Kit) -> Option<El> {

@@ -166,10 +166,42 @@ pub(super) fn composer(s: &CompanionState, k: &Kit, stack: bool) -> El {
     if let Some(input) = field {
         top_row = col().w_full().gap(8.).child(input).child(top_row);
     }
+    let model_chip_label = match s.cfg_snapshot.account(&s.cfg_snapshot.provider) {
+        Some(acc) => format!("{} · {}", s.cfg_snapshot.model_effort_label(), acc.name),
+        None => s.cfg_snapshot.model_effort_label(),
+    };
+    let quick_model_pill = row()
+        .key("composer-quick-model")
+        .role("button")
+        .label("Switch model and account")
+        .h(26.)
+        .px(9.)
+        .gap(6.)
+        .radius(999.)
+        .items_center()
+        .fill(ui::surface_tile())
+        .border(1., ui::hairline())
+        .hover(bg_hover())
+        .press_scale(0.97)
+        .on_press(|s: &mut CompanionState| {
+            s.quick_picker_open = !s.quick_picker_open;
+            s.quick_picker_filter = TextEdit::new("");
+        })
+        .child(icon(ui::provider_icon(&s.cfg_snapshot.provider), 12.5).color(text_muted()))
+        .child(
+            text(model_chip_label)
+                .truncate()
+                .font(inter_style(11.5, 520.).lh(14.))
+                .color(text_muted()),
+        )
+        .child(icon(&ui::ICON_CHEVRON_DOWN, 11.5).color(text_dim()));
+
     let frame = top_row.key("composer-frame").pl(16.).pr(9.).py(9.)
         .fill(bg_elevated()).radius(28.)
         .border(1., if s.goal_edit.focused { accent().alpha(0.8) } else { border_strong() });
-    panel.child(frame)
+    panel
+        .child(frame)
+        .child(row().w_full().px(6.).items_center().justify_between().child(quick_model_pill))
 }
 
 pub(super) fn build_timeline_pane(s: &CompanionState, k: &Kit, stack: bool) -> El {

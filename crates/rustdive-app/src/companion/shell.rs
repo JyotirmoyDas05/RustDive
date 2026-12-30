@@ -114,19 +114,46 @@ pub(super) fn build_sidebar(s: &CompanionState, k: &Kit, blurred: bool, has_titl
         brand.h(72.).window_drag()
     };
 
-    let model = row().key("sidebar-model").w_full().h(56.).px(11.).gap(8.)
-        .items_center().radius(10.).hover(bg_hover()).role("button").label("Change model")
+    let active_prov = s.providers.iter().find(|p| p.kind == s.cfg_snapshot.provider);
+    let sub_line = {
+        let mut parts = vec![s.cfg_snapshot.provider.short_name().to_string()];
+        if let Some(acc) = s.cfg_snapshot.account(&s.cfg_snapshot.provider) {
+            parts.push(acc.name.clone());
+        } else if let Some(email) = active_prov.and_then(|p| p.account_email.as_deref()) {
+            parts.push(email.to_string());
+        }
+        if let Some(pct) = active_prov
+            .and_then(|p| p.usage_limits.as_ref())
+            .and_then(|u| u.windows.first())
+            .map(|w| w.used_percent)
+        {
+            parts.push(format!("{pct}%"));
+        }
+        parts.join(" · ")
+    };
+
+    let model = row().key("sidebar-model").w_full().h(56.).px(10.).gap(9.)
+        .items_center().radius(10.)
+        .fill(ui::surface_tile()).border(1., ui::hairline())
+        .hover(bg_hover()).press_scale(0.98)
+        .role("button").label("Switch model and account")
         .on_press(|s: &mut CompanionState| {
-            s.menu_open = false;
-            s.tab = ActiveTab::Models;
-            s.settings_page = 0;
+            if s.menu_open {
+                s.menu_open = false;
+                s.tab = ActiveTab::Models;
+                s.settings_page = 0;
+            } else {
+                s.quick_picker_open = !s.quick_picker_open;
+                s.quick_picker_filter = TextEdit::new("");
+            }
         })
-        .child(col().grow(1.).shrink().min_w(0.).gap(3.)
+        .child(ui::provider_badge(&s.cfg_snapshot.provider, true))
+        .child(col().grow(1.).shrink().min_w(0.).gap(2.)
             .child(text(s.cfg_snapshot.model_effort_label()).truncate()
-                .font(inter_style(13.5, 550.).lh(17.)).color(text_primary()))
-            .child(text(s.cfg_snapshot.provider.short_name()).truncate()
-                .font(inter_style(12., 450.).lh(16.)).color(text_dim())))
-        .child(icon(&ICON_NEXT, 14.).color(text_dim()));
+                .font(inter_style(13., 560.).lh(16.)).color(text_primary()))
+            .child(text(sub_line).truncate()
+                .font(inter_style(11.5, 440.).lh(15.)).color(text_dim())))
+        .child(icon(&ui::ICON_CHEVRON_DOWN, 13.5).color(text_dim()));
 
     let nav_item = |label: &'static str, ic: &'static Icon, tab: ActiveTab, key: &'static str| {
         let active = s.tab == tab;

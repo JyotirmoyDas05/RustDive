@@ -14,6 +14,22 @@ pub struct ModelInfo {
     pub supported_efforts: Vec<String>,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UsageWindow {
+    pub label: String,
+    pub used_percent: u8,
+    #[serde(default)]
+    pub resets_in: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProviderUsageLimits {
+    #[serde(default)]
+    pub plan_label: Option<String>,
+    #[serde(default)]
+    pub windows: Vec<UsageWindow>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProviderStatus {
     pub kind: ProviderKind,
@@ -32,6 +48,8 @@ pub struct ProviderStatus {
     pub signed_in: Option<bool>,
     #[serde(skip)]
     pub account_email: Option<String>,
+    #[serde(default)]
+    pub usage_limits: Option<ProviderUsageLimits>,
     pub login_command: String,
     pub protocol: String,
     pub supports_effort: bool,

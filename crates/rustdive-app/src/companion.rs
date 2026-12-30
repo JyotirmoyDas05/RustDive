@@ -1,9 +1,11 @@
 mod accounts;
 mod layout;
 mod providers;
+mod quick_picker;
 mod settings;
 mod shell;
 mod timeline;
+mod ui;
 mod welcome;
 use rustdive_agent::{
     run_sandbox_deterministic_tests, run_test_case, AgentHarness, LiveStatus, TestCaseResult,
@@ -49,11 +51,6 @@ static ICON_MODELS: Icon = Icon {
     name: "dive-settings",
     view: 16.,
     body: r#"<path d="M2 5h2m4 0h6M2 11h6m4 0h2" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><g stroke="currentColor" stroke-width="1.3" fill="none"><circle cx="6" cy="5" r="2"/><circle cx="10" cy="11" r="2"/></g>"#,
-};
-static ICON_NEXT: Icon = Icon {
-    name: "dive-next",
-    view: 16.,
-    body: r#"<path d="m6.5 4 4 4-4 4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
 };
 static ICON_TERMINAL: Icon = Icon {
     name: "dive-terminal",
@@ -232,6 +229,23 @@ enum SpeechPack {
     Failed(String),
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum AuthFlowPhase {
+    Installing,
+    WaitingForBrowser,
+    Verifying,
+    Ready,
+    Failed(String),
+}
+
+#[derive(Debug, Clone)]
+pub(super) struct AuthFlowState {
+    pub kind: ProviderKind,
+    pub account_id: Option<rustdive_core::Uuid>,
+    pub phase: AuthFlowPhase,
+    pub command_hint: String,
+}
+
 pub struct CompanionState {
     deps: Option<Arc<AppDeps>>,
     app_handle: Option<AppHandle<CompanionState>>,
@@ -280,6 +294,9 @@ pub struct CompanionState {
     update_status: String,
     checking: bool,
     connecting: Option<ProviderKind>,
+    auth_flow: Option<AuthFlowState>,
+    quick_picker_open: bool,
+    quick_picker_filter: TextEdit,
     signout_confirm: Option<ProviderKind>,
     logging_out: bool,
     account_name: TextEdit,
@@ -358,6 +375,9 @@ impl CompanionState {
             update_status: "Automatic updates enabled".into(),
             checking: false,
             connecting: None,
+            auth_flow: None,
+            quick_picker_open: false,
+            quick_picker_filter: TextEdit::new(""),
             signout_confirm: None,
             logging_out: false,
             account_name: TextEdit::new(""),
@@ -509,6 +529,9 @@ impl CompanionState {
             update_status: "Automatic updates enabled".into(),
             checking: false,
             connecting: None,
+            auth_flow: None,
+            quick_picker_open: false,
+            quick_picker_filter: TextEdit::new(""),
             signout_confirm: None,
             logging_out: false,
             account_name: TextEdit::new(""),
@@ -568,6 +591,7 @@ impl CompanionState {
                     outdated: None,
                     signed_in: Some(true),
                     account_email: None,
+                    usage_limits: None,
                     executable_path: Some(r"C:\Users\alish\AppData\Local\agy\bin\agy.EXE".into()),
                     protocol: "acp-stdio (warm)".into(),
                     login_command: "agy acp --login".into(),
@@ -606,6 +630,7 @@ impl CompanionState {
                     outdated: None,
                     signed_in: Some(true),
                     account_email: None,
+                    usage_limits: None,
                     executable_path: Some(r"C:\Users\alish\AppData\Roaming\npm\codex.cmd".into()),
                     protocol: "codex exec".into(),
                     login_command: "codex login".into(),
@@ -630,6 +655,7 @@ impl CompanionState {
                     outdated: None,
                     signed_in: Some(true),
                     account_email: None,
+                    usage_limits: None,
                     executable_path: Some(r"C:\Users\alish\AppData\Roaming\npm\claude.cmd".into()),
                     protocol: "stream-json".into(),
                     login_command: "claude auth login".into(),
@@ -781,11 +807,34 @@ impl CompanionState {
         let id = self.cfg_snapshot.account_id(&kind);
         let engine = deps.harness.providers.for_account(id);
         self.connecting = Some(kind.clone());
+        let cmd_hint = rustdive_providers::discovery::login_command_for_provider(&kind).to_string();
+        self.auth_flow = if logout {
+            None
+        } else {
+            Some(AuthFlowState {
+                kind: kind.clone(),
+                account_id: id,
+                phase: if installed {
+                    AuthFlowPhase::WaitingForBrowser
+                } else {
+                    AuthFlowPhase::Installing
+                },
+                command_hint: cmd_hint.clone(),
+            })
+        };
         let onboarding = self.setup_page.is_some();
         let last = self.providers.clone();
         deps.runtime.spawn(async move {
             engine.disconnect(&kind).await;
             let result = crate::dependencies::setup(&kind, installed, id, logout).await;
+            if !logout && result.is_ok() {
+                let verify_kind = kind.clone();
+                handle.update(move |s, _| {
+                    if let Some(flow) = s.auth_flow.as_mut().filter(|f| f.kind == verify_kind) {
+                        flow.phase = AuthFlowPhase::Verifying;
+                    }
+                });
+            }
             engine.disconnect(&kind).await;
             let list = probe_all_providers(false, &last).await;
             handle.update(move |s, _| {
@@ -795,17 +844,57 @@ impl CompanionState {
                 if result.is_ok() && installed { s.reset_session(); }
                 if onboarding && result.is_ok() && s.setup_page.is_some() {
                     if s.providers.iter().any(|p| p.kind == kind && p.installed) {
-                        s.choose_account(kind, id);
+                        s.choose_account(kind.clone(), id);
                     }
                 }
-                s.connection_note = match result {
-                    Ok(_) if installed && !logout => {
-                        s.prewarm_selected_provider();
-                        s.trigger_provider_discovery(true);
-                        None
+                match result {
+                    Ok(_) if !logout => {
+                        let signed_now = s
+                            .providers
+                            .iter()
+                            .any(|p| p.kind == kind && p.signed_in == Some(true));
+                        if installed || signed_now {
+                            s.auth_flow = Some(AuthFlowState {
+                                kind: kind.clone(),
+                                account_id: id,
+                                phase: AuthFlowPhase::Ready,
+                                command_hint: cmd_hint,
+                            });
+                            s.prewarm_selected_provider();
+                            s.trigger_provider_discovery(true);
+                            s.connection_note = None;
+                        } else {
+                            // Just installed: auto-advance into sign-in!
+                            let now_installed = s.providers.iter().any(|p| p.kind == kind && p.installed);
+                            if now_installed {
+                                s.connect_provider(kind, true, false);
+                            } else {
+                                s.auth_flow = Some(AuthFlowState {
+                                    kind,
+                                    account_id: id,
+                                    phase: AuthFlowPhase::Failed("Installed CLI was not detected in PATH yet.".into()),
+                                    command_hint: cmd_hint,
+                                });
+                            }
+                        }
                     }
-                    other => Some(other.unwrap_or_else(|e| format!("{e:#}"))),
-                };
+                    Ok(msg) => {
+                        s.auth_flow = None;
+                        s.connection_note = Some(msg);
+                    }
+                    Err(e) => {
+                        let msg = format!("{e:#}");
+                        if !logout {
+                            s.auth_flow = Some(AuthFlowState {
+                                kind,
+                                account_id: id,
+                                phase: AuthFlowPhase::Failed(msg.clone()),
+                                command_hint: cmd_hint,
+                            });
+                        }
+                        s.connection_note = Some(msg);
+                    }
+                }
             });
         });
     }
@@ -1498,13 +1587,14 @@ pub fn view(s: &CompanionState, cx: &mut Cx<CompanionState>) -> El {
         ActiveTab::Models => settings::model::build_models_pane(s, &k, layout.stack),
         ActiveTab::Tests => settings::tests::build_tests_pane(s, &k),
     }).children(notice);
+    let qp = quick_picker::overlay(s, &k);
     if layout.compact {
-        root.child(content)
+        root.child(content).children(qp)
     } else {
         let glass = (cx.window_backdrop().is_active() || cfg!(target_os = "macos"))
             && !cx.system_reduced_transparency();
         let sidebar = shell::build_sidebar(s, &k, glass, cfg!(target_os = "macos"));
-        row().w_full().h_full().child(sidebar).child(content)
+        row().w_full().h_full().child(sidebar).child(content).children(qp)
     }
 }
 

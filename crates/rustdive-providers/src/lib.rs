@@ -39,5 +39,6 @@ pub use stream_parser::{
     validate_tool_schema, StreamParseEvent, StreamedAction, StreamingActionParser,
 };
 pub use types::{
-    ChatImage, ModelInfo, ProviderCapabilities, ProviderStatus, TurnDelta, TurnRequest, TurnResponse,
+    ChatImage, ModelInfo, ProviderCapabilities, ProviderStatus, ProviderUsageLimits, TurnDelta,
+    TurnRequest, TurnResponse, UsageWindow,
 };
