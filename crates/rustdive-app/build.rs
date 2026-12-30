@@ -8,6 +8,8 @@ fn main() {
     std::fs::write(out.join("logo.rgba"), logo.as_raw()).unwrap();
     #[cfg(windows)]
     windows_resources(&logo, &out);
+    #[cfg(all(windows, target_env = "msvc"))]
+    println!("cargo:rustc-link-arg=/STACK:8388608");
 }
 
 #[cfg(windows)]
