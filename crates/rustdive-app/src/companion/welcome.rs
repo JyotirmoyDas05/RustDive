@@ -55,7 +55,7 @@ pub(super) fn welcome(s: &CompanionState, page: usize, k: &Kit, window: (f32, f3
             let light = 1. - (1. - (t / 1.25).clamp(0., 1.)).powi(4);
             let write = ((t - 0.16) / 1.18).clamp(0., 1.);
             let fade = ((t - 0.84) / 0.52).clamp(0., 1.);
-            center = center.child(crate::art::light_animated(content_width.min(600.), light, s.wave_time, s.wave_from, s.wave_to, s.wave_morph))
+            center = center.child(crate::art::light_live(content_width.min(600.), light))
                 .child(crate::art::signature(write))
                 .child(text("RustDive").font(inter_style(if small { 42. } else { 54. }, 610.).lh(62.)).color(text_primary()).opacity(fade))
                 .child(note("Speak or type a task. You can step in at any time.").opacity(fade))
@@ -63,7 +63,7 @@ pub(super) fn welcome(s: &CompanionState, page: usize, k: &Kit, window: (f32, f3
                 .child(next("Get started", "intro-go", 1));
         }
         1 => {
-            center = center.child(crate::art::light_animated(content_width.min(500.), 1., s.wave_time, s.wave_from, s.wave_to, s.wave_morph))
+            center = center.child(crate::art::light_live(content_width.min(500.), 1.))
                 .child(heading("Set up voice input"))
                 .child(note("Choose a language for local transcription. You can also continue with text."))
                 .child(note("Your chosen model receives commands and screen context."))

@@ -316,10 +316,6 @@ pub struct CompanionState {
     ultra_fast_error: Option<String>,
     setup_page: Option<usize>,
     intro_seconds: f32,
-    wave_time: f32,
-    wave_from: usize,
-    wave_to: usize,
-    wave_morph: f32,
     toast: Option<String>,
 
     // Cached snapshots updated from background events / sync tick
@@ -403,10 +399,6 @@ impl CompanionState {
             ultra_fast_error: None,
             setup_page: (!welcome_marker().is_file()).then_some(0),
             intro_seconds: 0.,
-            wave_time: 0.,
-            wave_from: 0,
-            wave_to: 0,
-            wave_morph: 1.,
             selected_run_id: None,
             toast: None,
             live_status: deps.harness.status(),
@@ -559,10 +551,6 @@ impl CompanionState {
             ultra_fast_error: None,
             setup_page: None,
             intro_seconds: 3.,
-            wave_time: 0.,
-            wave_from: 0,
-            wave_to: 0,
-            wave_morph: 1.,
             selected_run_id: Some(rid.clone()),
             toast: None,
             live_status: LiveStatus {
@@ -943,11 +931,7 @@ impl CompanionState {
             .iter()
             .position(|m| *m == model)
             .unwrap_or(0);
-        if next_preset != self.wave_to {
-            self.wave_from = self.wave_to;
-            self.wave_to = next_preset;
-            self.wave_morph = 0.;
-        }
+        crate::art::set_wave_preset(next_preset);
         if self.installing.is_some() || model == self.speech_model { return; }
         self.speech_model = model;
         self.setup_error = None;
@@ -1569,6 +1553,7 @@ fn welcome_marker() -> std::path::PathBuf {
 
 pub fn view(s: &CompanionState, cx: &mut Cx<CompanionState>) -> El {
     let k = companion_kit();
+    crate::art::set_wave_active(matches!(s.setup_page, Some(0 | 1)));
 
     let layout = layout::Layout::new(cx.window_size());
     let root = col().w_full().h_full();
@@ -1838,29 +1823,24 @@ pub fn run_rune_companion(deps: Arc<AppDeps>) {
             }
             #[cfg(unix)]
             crate::notch::attach(ready_handle.clone());
-            // Silky 60fps GPU-composited wave & intro tick (only active on onboarding pages 0 & 1).
-            let wave_handle = ready_handle.clone();
+            // Only tick `intro_seconds` during the 1.5s welcome reveal; the 60fps rainbow wave
+            // runs completely off the UI thread via `art::WaveStream` + `Pixels::replace`.
+            let intro_handle = ready_handle.clone();
             ready_deps.runtime.spawn(async move {
                 let mut last = std::time::Instant::now();
                 loop {
                     let dt = last.elapsed().as_secs_f32().min(0.05);
                     last = std::time::Instant::now();
                     let (tx, rx) = tokio::sync::oneshot::channel();
-                    wave_handle.update(move |s, _| {
-                        let animate = matches!(s.setup_page, Some(0 | 1));
-                        if animate {
-                            if s.intro_seconds < 1.5 {
-                                s.intro_seconds = (s.intro_seconds + dt).min(1.5);
-                            }
-                            s.wave_time += dt;
-                            if s.wave_morph < 1.0 {
-                                s.wave_morph = (s.wave_morph + dt * 2.4).min(1.0);
-                            }
+                    intro_handle.update(move |s, _| {
+                        let revealing = s.setup_page == Some(0) && s.intro_seconds < 1.5;
+                        if revealing {
+                            s.intro_seconds = (s.intro_seconds + dt).min(1.5);
                         }
-                        let _ = tx.send(animate);
+                        let _ = tx.send(revealing);
                     });
                     let active = rx.await.unwrap_or(false);
-                    tokio::time::sleep(Duration::from_millis(if active { 16 } else { 350 })).await;
+                    tokio::time::sleep(Duration::from_millis(if active { 16 } else { 250 })).await;
                 }
             });
             let updates = ready_handle.clone();
