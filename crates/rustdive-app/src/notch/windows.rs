@@ -62,9 +62,85 @@ const WM_MOUSELEAVE_MSG: u32 = 0x02A3;
 const RELEASE_HOTKEY: u32 = WM_APP + 20;
 const REBIND: u32 = WM_APP + 19;
 const WAKE: u32 = WM_APP + 18;
+const ANIM_TICK: u32 = WM_APP + 21;
 static ACTIVE_KEY: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
 static LENS_KEY_ACTIVE: AtomicBool = AtomicBool::new(false);
 static NOTCH_HWND: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+static TICK_PENDING: AtomicBool = AtomicBool::new(false);
+
+/// High-resolution waitable-timer frame pacer (~120Hz, sub-ms jitter) that sleeps on a Condvar
+/// with 0% CPU when the notch is idle, replacing Windows' coarse 15.6-31ms `SetTimer`.
+struct NotchPacer {
+    running: Arc<AtomicBool>,
+    wake: Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>,
+}
+
+fn notch_pacer() -> &'static NotchPacer {
+    static PACER: OnceLock<NotchPacer> = OnceLock::new();
+    PACER.get_or_init(|| {
+        let running = Arc::new(AtomicBool::new(false));
+        let wake = Arc::new((std::sync::Mutex::new(false), std::sync::Condvar::new()));
+        let bg_run = Arc::clone(&running);
+        let bg_wake = Arc::clone(&wake);
+        let _ = std::thread::Builder::new()
+            .name("rustdive-notch-pacer".into())
+            .spawn(move || {
+                use windows::Win32::Foundation::CloseHandle;
+                use windows::Win32::System::Threading::{
+                    CreateWaitableTimerExW, SetWaitableTimer, WaitForSingleObject,
+                    CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS,
+                };
+                // 8.33 ms = 120 Hz pacing (silky on 60Hz, 120Hz, and 144Hz monitors).
+                const INTERVAL_100NS: i64 = -83_333;
+                let timer = unsafe {
+                    CreateWaitableTimerExW(
+                        None,
+                        PCWSTR::null(),
+                        CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+                        TIMER_ALL_ACCESS.0,
+                    )
+                    .ok()
+                };
+                loop {
+                    if !bg_run.load(Ordering::Acquire) {
+                        let (lock, cv) = &*bg_wake;
+                        let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+                        while !bg_run.load(Ordering::Acquire) {
+                            *guard = false;
+                            guard = cv.wait(guard).unwrap_or_else(|e| e.into_inner());
+                        }
+                    }
+
+                    let raw = NOTCH_HWND.load(Ordering::Acquire);
+                    if raw != 0 && !TICK_PENDING.swap(true, Ordering::AcqRel) {
+                        unsafe {
+                            let _ = PostMessageW(
+                                HWND(raw as *mut _),
+                                ANIM_TICK,
+                                WPARAM(0),
+                                LPARAM(0),
+                            );
+                        }
+                    }
+
+                    if let Some(h) = timer {
+                        unsafe {
+                            if SetWaitableTimer(h, &INTERVAL_100NS, 0, None, None, false).is_ok() {
+                                let _ = WaitForSingleObject(h, 50);
+                                continue;
+                            }
+                        }
+                    }
+                    std::thread::sleep(Duration::from_millis(8));
+                }
+                #[allow(unreachable_code)]
+                if let Some(h) = timer {
+                    unsafe { let _ = CloseHandle(h); }
+                }
+            });
+        NotchPacer { running, wake }
+    })
+}
 
 pub fn release_shortcut() {
     let raw = NOTCH_HWND.load(Ordering::Acquire);
@@ -499,6 +575,11 @@ unsafe extern "system" fn notch_wnd_proc(
             }
             LRESULT(0)
         }
+        ANIM_TICK => {
+            TICK_PENDING.store(false, Ordering::Release);
+            tick_notch_animation(hwnd);
+            LRESULT(0)
+        }
         windows::Win32::UI::WindowsAndMessaging::WM_SETTINGCHANGE => {
             keep_notch_always_on_top(hwnd, true);
             LRESULT(0)
@@ -585,17 +666,20 @@ fn keep_notch_always_on_top(hwnd: HWND, force_redraw: bool) {
     }
 }
 
-pub(super) fn ensure_timer(hwnd: HWND, st: &mut NotchWindowState, run: bool) {
+pub(super) fn ensure_timer(_hwnd: HWND, st: &mut NotchWindowState, run: bool) {
     if run && !st.timer_running {
-        unsafe {
-            let _ = SetTimer(hwnd, TIMER_ANIM_ID, 16, None);
-        }
         st.timer_running = true;
-    } else if !run && st.timer_running {
-        unsafe {
-            let _ = KillTimer(hwnd, TIMER_ANIM_ID);
+        let pacer = notch_pacer();
+        pacer.running.store(true, Ordering::Release);
+        let (lock, cv) = &*pacer.wake;
+        if let Ok(mut guard) = lock.lock() {
+            *guard = true;
+            cv.notify_one();
         }
+    } else if !run && st.timer_running {
         st.timer_running = false;
+        notch_pacer().running.store(false, Ordering::Release);
+        TICK_PENDING.store(false, Ordering::Release);
     }
 }
 
@@ -657,21 +741,42 @@ fn bottom_panel_expands_upward_on_offset_displays() {
     assert_eq!(bottom_y(100, 400, 340, 10), 100);
 }
 
-fn present_layered(hwnd: HWND, screen_x: i32, screen_y: i32, pixmap: &Pixmap, lift: f32, bottom: bool) {
-    let w = pixmap.width() as i32;
-    let h = pixmap.height() as i32;
-    let (screen_x, screen_y) = DISPLAY.get()
-        .map_or((screen_x, screen_y), |bounds| panel_origin(bounds, w, screen_y));
-    unsafe {
-        let mem_dc = CreateCompatibleDC(None);
-        if mem_dc.is_invalid() {
-            return;
+struct LayeredSurface {
+    dc: windows::Win32::Graphics::Gdi::HDC,
+    hbmp: windows::Win32::Graphics::Gdi::HBITMAP,
+    old: windows::Win32::Graphics::Gdi::HGDIOBJ,
+    bits: *mut u8,
+    cap_w: i32,
+    cap_h: i32,
+}
+
+impl LayeredSurface {
+    unsafe fn ensure(&mut self, w: i32, h: i32) -> bool {
+        if self.dc.is_invalid() {
+            self.dc = unsafe { CreateCompatibleDC(None) };
+            if self.dc.is_invalid() {
+                return false;
+            }
+        }
+        if !self.bits.is_null() && w <= self.cap_w && h <= self.cap_h {
+            return true;
+        }
+        // High-water-mark allocation: grows once (with headroom) and reuses the DIB every frame!
+        let new_w = w.max(self.cap_w).max(520);
+        let new_h = h.max(self.cap_h).max(260);
+        if !self.hbmp.is_invalid() {
+            unsafe {
+                let _ = SelectObject(self.dc, self.old);
+                let _ = DeleteObject(self.hbmp);
+            }
+            self.hbmp = Default::default();
+            self.bits = std::ptr::null_mut();
         }
         let bmi = BITMAPINFO {
             bmiHeader: BITMAPINFOHEADER {
                 biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
-                biWidth: w,
-                biHeight: -h,
+                biWidth: new_w,
+                biHeight: -new_h,
                 biPlanes: 1,
                 biBitCount: 32,
                 biCompression: BI_RGB.0,
@@ -680,71 +785,112 @@ fn present_layered(hwnd: HWND, screen_x: i32, screen_y: i32, pixmap: &Pixmap, li
             ..Default::default()
         };
         let mut bits_ptr: *mut core::ffi::c_void = std::ptr::null_mut();
-        let Ok(hbmp) = CreateDIBSection(mem_dc, &bmi, DIB_RGB_COLORS, &mut bits_ptr, None, 0)
-        else {
-            let _ = DeleteDC(mem_dc);
-            return;
+        let Ok(hbmp) = (unsafe { CreateDIBSection(self.dc, &bmi, DIB_RGB_COLORS, &mut bits_ptr, None, 0) }) else {
+            return false;
         };
-        let src = pixmap.data();
-        let dst = std::slice::from_raw_parts_mut(bits_ptr as *mut u8, (w * h * 4) as usize);
-        for (s, d) in src.chunks_exact(4).zip(dst.chunks_exact_mut(4)) {
-            d[0] = s[2];
-            d[1] = s[1];
-            d[2] = s[0];
-            d[3] = s[3];
-        }
-        let old = SelectObject(mem_dc, hbmp);
-        let mut dst_pt = POINT { x: screen_x, y: screen_y };
-        // Use the chosen display's work area, including taskbars and negative origins.
-        if bottom || lift > 0. {
-            use windows::Win32::Graphics::Gdi::{
-                GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTONEAREST,
-            };
-            let monitor = MonitorFromPoint(POINT { x: screen_x + w / 2, y: screen_y }, MONITOR_DEFAULTTONEAREST);
-            let mut info = MONITORINFO {
-                cbSize: std::mem::size_of::<MONITORINFO>() as u32,
-                ..Default::default()
-            };
-            if GetMonitorInfoW(monitor, &mut info).as_bool() {
-                if bottom {
-                    dst_pt.y = bottom_y(info.rcWork.top, info.rcWork.bottom, h, screen_y - info.rcMonitor.top);
-                } else {
-                    dst_pt.y += ((info.rcWork.top - info.rcMonitor.top) as f32 * lift).round() as i32;
-                }
+        self.old = unsafe { SelectObject(self.dc, hbmp) };
+        self.hbmp = hbmp;
+        self.bits = bits_ptr as *mut u8;
+        self.cap_w = new_w;
+        self.cap_h = new_h;
+        true
+    }
+}
+
+impl Drop for LayeredSurface {
+    fn drop(&mut self) {
+        unsafe {
+            if !self.hbmp.is_invalid() && !self.dc.is_invalid() {
+                let _ = SelectObject(self.dc, self.old);
+                let _ = DeleteObject(self.hbmp);
+            }
+            if !self.dc.is_invalid() {
+                let _ = DeleteDC(self.dc);
             }
         }
-        let size = SIZE { cx: w, cy: h };
-        let src_pt = POINT { x: 0, y: 0 };
-        let blend = BLENDFUNCTION {
-            BlendOp: AC_SRC_OVER as u8,
-            BlendFlags: 0,
-            SourceConstantAlpha: 255,
-            AlphaFormat: AC_SRC_ALPHA as u8,
-        };
-        let _ = UpdateLayeredWindow(
-            hwnd,
-            None,
-            Some(&dst_pt),
-            Some(&size),
-            mem_dc,
-            Some(&src_pt),
-            COLORREF(0),
-            Some(&blend),
-            ULW_ALPHA,
-        );
-        let _ = SetWindowPos(
-            hwnd,
-            HWND_TOPMOST,
-            0,
-            0,
-            0,
-            0,
-            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
-        );
-        let _ = SelectObject(mem_dc, old);
-        let _ = DeleteObject(hbmp);
-        let _ = DeleteDC(mem_dc);
     }
+}
+
+thread_local! {
+    static SURFACE: std::cell::RefCell<LayeredSurface> = std::cell::RefCell::new(LayeredSurface {
+        dc: Default::default(),
+        hbmp: Default::default(),
+        old: Default::default(),
+        bits: std::ptr::null_mut(),
+        cap_w: 0,
+        cap_h: 0,
+    });
+}
+
+fn present_layered(hwnd: HWND, screen_x: i32, screen_y: i32, pixmap: &Pixmap, lift: f32, bottom: bool) {
+    let w = pixmap.width() as i32;
+    let h = pixmap.height() as i32;
+    if w <= 0 || h <= 0 {
+        return;
+    }
+    let (screen_x, screen_y) = DISPLAY.get()
+        .map_or((screen_x, screen_y), |bounds| panel_origin(bounds, w, screen_y));
+
+    SURFACE.with(|cell| {
+        let mut surf = cell.borrow_mut();
+        unsafe {
+            if !surf.ensure(w, h) {
+                return;
+            }
+            let src = pixmap.data();
+            let dst_stride = (surf.cap_w as usize) * 4;
+            let row_bytes = (w as usize) * 4;
+            let dst_all = std::slice::from_raw_parts_mut(surf.bits, dst_stride * (surf.cap_h as usize));
+            for y in 0..(h as usize) {
+                let s_row = &src[y * row_bytes..(y + 1) * row_bytes];
+                let d_row = &mut dst_all[y * dst_stride..y * dst_stride + row_bytes];
+                for (s, d) in s_row.chunks_exact(4).zip(d_row.chunks_exact_mut(4)) {
+                    d[0] = s[2];
+                    d[1] = s[1];
+                    d[2] = s[0];
+                    d[3] = s[3];
+                }
+            }
+
+            let mut dst_pt = POINT { x: screen_x, y: screen_y };
+            if bottom || lift > 0. {
+                use windows::Win32::Graphics::Gdi::{
+                    GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+                };
+                let monitor = MonitorFromPoint(POINT { x: screen_x + w / 2, y: screen_y }, MONITOR_DEFAULTTONEAREST);
+                let mut info = MONITORINFO {
+                    cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+                    ..Default::default()
+                };
+                if GetMonitorInfoW(monitor, &mut info).as_bool() {
+                    if bottom {
+                        dst_pt.y = bottom_y(info.rcWork.top, info.rcWork.bottom, h, screen_y - info.rcMonitor.top);
+                    } else {
+                        dst_pt.y += ((info.rcWork.top - info.rcMonitor.top) as f32 * lift).round() as i32;
+                    }
+                }
+            }
+            let size = SIZE { cx: w, cy: h };
+            let src_pt = POINT { x: 0, y: 0 };
+            let blend = BLENDFUNCTION {
+                BlendOp: AC_SRC_OVER as u8,
+                BlendFlags: 0,
+                SourceConstantAlpha: 255,
+                AlphaFormat: AC_SRC_ALPHA as u8,
+            };
+            let _ = UpdateLayeredWindow(
+                hwnd,
+                None,
+                Some(&dst_pt),
+                Some(&size),
+                surf.dc,
+                Some(&src_pt),
+                COLORREF(0),
+                Some(&blend),
+                ULW_ALPHA,
+            );
+        }
+    });
 }
 
 fn parse_hotkey(spec: &str) -> Result<(HOT_KEY_MODIFIERS, u32)> {

@@ -336,7 +336,14 @@ pub(super) fn voice_setup(s: &CompanionState, k: &Kit) -> El {
                 .child(el().w(2.8 * p as f32).h(5.).radius(2.5).fill(text_primary())));
     }
     if s.voice_ui.ready && s.speech_installed {
-        panel = panel.child(field_label(&format!("{} is ready on this computer.", s.voice_ui.backend_label)));
+        let label = s.voice_ui.backend_label.trim();
+        let loading = s.voice_ui.reloading || label.starts_with("Loading ");
+        panel = panel.child(if loading {
+            field_label(&format!("Loading {model}…"))
+        } else {
+            let ready_name = if label.is_empty() { model } else { label };
+            ui::ready_mark(&format!("{ready_name} is ready on this computer"))
+        });
         // Give existing Dive 2 users on Moonshine a direct 1-click upgrade button to Cohere Transcribe 2 Nano!
         if s.speech_model == SpeechModel::Moonshine && SpeechModel::Cohere2Nano.installed_path().is_none() {
             let dll_ok = s.cfg_snapshot.voice.transcribe_dll_path.contains("voice-0.6")

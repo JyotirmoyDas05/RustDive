@@ -86,6 +86,9 @@ opt-level = 3
 [profile.dev.package.tiny-skia-path]
 opt-level = 3
 
+[profile.dev.package.fontdue]
+opt-level = 3
+
 [profile.release]
 opt-level = 3
 lto = "thin"
