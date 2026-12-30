@@ -187,7 +187,7 @@ pub(super) fn composer(s: &CompanionState, k: &Kit, stack: bool) -> El {
             s.quick_picker_open = !s.quick_picker_open;
             s.quick_picker_filter = TextEdit::new("");
         })
-        .child(icon(ui::provider_icon(&s.cfg_snapshot.provider), 12.5).color(text_muted()))
+        .child(icon(ui::provider_icon(&s.cfg_snapshot.provider), 13.5).color(ui::provider_brand_color(&s.cfg_snapshot.provider)))
         .child(
             text(model_chip_label)
                 .truncate()

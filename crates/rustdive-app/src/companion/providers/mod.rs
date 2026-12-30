@@ -161,21 +161,23 @@ pub(super) fn provider_button(s: &CompanionState, p: &ProviderStatus, k: &Kit, p
     let kind = p.kind.clone();
     if kind.is_byok() {
         let pk = kind.clone();
-        return Button::new("Configure API")
-            .variant(ButtonVariant::Neutral)
-            .on_press(move |s: &mut CompanionState| {
+        return ui::t3_outline_btn(
+            "Configure API",
+            k,
+            false,
+            move |s: &mut CompanionState| {
                 let id = s.cfg_snapshot.account_id(&pk);
                 s.choose_account(pk.clone(), id);
                 s.settings_page = 0;
-            })
-            .build(k)
-            .key(format!("{prefix}-{}", p.id));
+            },
+            format!("{prefix}-{}", p.id),
+        );
     }
     if let Some(old) = p.needs_update() {
         let label = if prefix == "welcome" {
-            format!("Copy {} update command", kind.short_name())
+            format!("Update {}", kind.short_name())
         } else {
-            "Copy update command".to_string()
+            "Copy update".to_string()
         };
         let command = old.update_command.clone();
         return Button::new(label)
@@ -183,11 +185,11 @@ pub(super) fn provider_button(s: &CompanionState, p: &ProviderStatus, k: &Kit, p
             .skin(ui::warning_skin(k))
             .on_press(move |s: &mut CompanionState| {
                 s.copy_text(&command, "update command");
-                // The welcome screen has no toast.
                 s.connection_note = s.toast.as_ref().map(|t| format!("{t}. Run it in a terminal: {command}"));
             })
             .build(k)
-            .radius(7.)
+            .h(30.)
+            .radius(8.)
             .press_scale(0.97)
             .key(format!("{prefix}-update-{}", p.id));
     }
@@ -196,7 +198,7 @@ pub(super) fn provider_button(s: &CompanionState, p: &ProviderStatus, k: &Kit, p
     let verb = if s.connecting.as_ref() == Some(&kind) {
         if s.logging_out { "Signing out…" } else if installed { "Signing in…" } else { "Installing…" }
     } else if is_signed_in {
-        "Signed in"
+        "Ready"
     } else if installed {
         "Sign in"
     } else if crate::dependencies::package(&kind).is_some() {
@@ -204,17 +206,24 @@ pub(super) fn provider_button(s: &CompanionState, p: &ProviderStatus, k: &Kit, p
     } else {
         "Setup guide"
     };
-    let label = if prefix == "welcome" {
-        format!("{verb}  ·  {}", kind.short_name())
+    let disabled = is_signed_in || s.connecting.is_some() || s.discovering_providers || s.live_status.running;
+    if installed && !is_signed_in {
+        ui::t3_primary_btn(
+            verb,
+            k,
+            disabled,
+            move |s: &mut CompanionState| s.connect_provider(kind.clone(), installed, false),
+            format!("{prefix}-{}", p.id),
+        )
     } else {
-        verb.to_string()
-    };
-    Button::new(label)
-        .variant(if is_signed_in { ButtonVariant::GhostMuted } else { ButtonVariant::Neutral })
-        .disabled(is_signed_in || s.connecting.is_some() || s.discovering_providers || s.live_status.running)
-        .on_press(move |s: &mut CompanionState| s.connect_provider(kind.clone(), installed, false))
-        .build(k)
-        .key(format!("{prefix}-{}", p.id))
+        ui::t3_outline_btn(
+            verb,
+            k,
+            disabled,
+            move |s: &mut CompanionState| s.connect_provider(kind.clone(), installed, false),
+            format!("{prefix}-{}", p.id),
+        )
+    }
 }
 
 /// T3-style guided auth state banner (used on both Welcome and Settings → Providers).
@@ -323,10 +332,7 @@ pub(super) fn provider_settings(s: &CompanionState, k: &Kit, stack: bool) -> El 
             .account(&p.kind)
             .map(|a| format!("{} · {}", p.short_label, a.name))
             .unwrap_or_else(|| p.label.clone());
-        let email_badge = p.account_email.as_deref().map(|email| {
-            ui::status_pill(email, text_muted())
-        });
-        let detail = format!(
+        let base_detail = format!(
             "{}  ·  {} model{}{}",
             p.protocol,
             p.models.len(),
@@ -337,30 +343,27 @@ pub(super) fn provider_settings(s: &CompanionState, k: &Kit, stack: bool) -> El 
                 String::new()
             }
         );
-
-        let status_el = if p.kind.is_byok() {
-            ui::status_pill("API Key", text_muted())
-        } else if p.needs_update().is_some() {
-            ui::status_pill("Update CLI", ui::amber())
-        } else if p.signed_in == Some(true) {
-            ui::ready_mark("Ready")
-        } else if p.installed {
-            ui::status_pill("Sign in", ui::amber())
-        } else {
-            ui::status_pill("Optional", text_dim())
+        let detail = match p.account_email.as_deref() {
+            Some(email) => format!("{email}  ·  {base_detail}"),
+            None if !p.kind.is_byok() && !p.installed => format!("Not installed  ·  {base_detail}"),
+            None => base_detail,
         };
 
-        let trailing = row()
-            .items_center()
-            .gap(8.)
-            .flex_wrap()
-            .child(status_el)
-            .child(accounts::controls(s, p, k, "roster"));
+        // T3-style: only show status pill when it adds real information (no redundant "Sign in" or "Optional" chips!)
+        let mut trailing = row().items_center().gap(8.);
+        if p.signed_in == Some(true) {
+            trailing = trailing.child(ui::ready_mark("Ready"));
+        } else if p.needs_update().is_some() {
+            trailing = trailing.child(ui::status_pill("Outdated", ui::amber()));
+        } else if p.kind.is_byok() {
+            trailing = trailing.child(ui::status_pill("API Key", text_dim()));
+        }
+        trailing = trailing.child(accounts::controls(s, p, k, "roster"));
 
         let mut item = col().w_full().child(ui::agent_row(
             &p.kind,
             name,
-            email_badge,
+            None,
             detail,
             trailing,
             is_active,

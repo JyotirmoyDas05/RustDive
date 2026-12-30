@@ -316,6 +316,10 @@ pub struct CompanionState {
     ultra_fast_error: Option<String>,
     setup_page: Option<usize>,
     intro_seconds: f32,
+    wave_time: f32,
+    wave_from: usize,
+    wave_to: usize,
+    wave_morph: f32,
     toast: Option<String>,
 
     // Cached snapshots updated from background events / sync tick
@@ -399,6 +403,10 @@ impl CompanionState {
             ultra_fast_error: None,
             setup_page: (!welcome_marker().is_file()).then_some(0),
             intro_seconds: 0.,
+            wave_time: 0.,
+            wave_from: 0,
+            wave_to: 0,
+            wave_morph: 1.,
             selected_run_id: None,
             toast: None,
             live_status: deps.harness.status(),
@@ -551,6 +559,10 @@ impl CompanionState {
             ultra_fast_error: None,
             setup_page: None,
             intro_seconds: 3.,
+            wave_time: 0.,
+            wave_from: 0,
+            wave_to: 0,
+            wave_morph: 1.,
             selected_run_id: Some(rid.clone()),
             toast: None,
             live_status: LiveStatus {
@@ -927,6 +939,15 @@ impl CompanionState {
 
     /// Switch the recognition language. A model that is not on disk yet only offers its download.
     fn choose_speech_model(&mut self, model: SpeechModel) {
+        let next_preset = SpeechModel::PRIMARY
+            .iter()
+            .position(|m| *m == model)
+            .unwrap_or(0);
+        if next_preset != self.wave_to {
+            self.wave_from = self.wave_to;
+            self.wave_to = next_preset;
+            self.wave_morph = 0.;
+        }
         if self.installing.is_some() || model == self.speech_model { return; }
         self.speech_model = model;
         self.setup_error = None;
@@ -1817,18 +1838,31 @@ pub fn run_rune_companion(deps: Arc<AppDeps>) {
             }
             #[cfg(unix)]
             crate::notch::attach(ready_handle.clone());
-            if !welcome_marker().is_file() {
-                let intro = ready_handle.clone();
-                ready_deps.runtime.spawn(async move {
-                    let start = std::time::Instant::now();
-                    loop {
-                        let seconds = start.elapsed().as_secs_f32();
-                        intro.update(move |s, _| s.intro_seconds = seconds);
-                        if seconds >= 1.45 { break; }
-                        tokio::time::sleep(Duration::from_millis(16)).await;
-                    }
-                });
-            }
+            // Smooth 30fps wave & intro animation while on onboarding pages (0% idle work otherwise).
+            let wave_handle = ready_handle.clone();
+            ready_deps.runtime.spawn(async move {
+                let mut last = std::time::Instant::now();
+                loop {
+                    let dt = last.elapsed().as_secs_f32().min(0.1);
+                    last = std::time::Instant::now();
+                    let (tx, rx) = tokio::sync::oneshot::channel();
+                    wave_handle.update(move |s, _| {
+                        let on_setup = s.setup_page.is_some();
+                        if on_setup {
+                            if s.intro_seconds < 1.5 {
+                                s.intro_seconds = (s.intro_seconds + dt).min(1.5);
+                            }
+                            s.wave_time += dt;
+                            if s.wave_morph < 1.0 {
+                                s.wave_morph = (s.wave_morph + dt * 1.9).min(1.0);
+                            }
+                        }
+                        let _ = tx.send(on_setup);
+                    });
+                    let active = rx.await.unwrap_or(false);
+                    tokio::time::sleep(Duration::from_millis(if active { 33 } else { 350 })).await;
+                }
+            });
             let updates = ready_handle.clone();
             ready_deps.runtime.spawn(async move {
                 loop {

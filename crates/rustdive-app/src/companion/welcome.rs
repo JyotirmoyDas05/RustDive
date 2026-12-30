@@ -40,16 +40,22 @@ pub(super) fn welcome(s: &CompanionState, page: usize, k: &Kit, window: (f32, f3
     let heading = |title: &str| wrap(text(title.to_owned())
         .font(if small { inter_style(24., 600.).lh(29.) } else { inter_style(34., 600.).lh(46.) }).color(text_primary()));
     let note = |line: &str| wrap(text(line.to_owned()).font(inter_style(14., 420.).lh(21.)).color(text_muted()));
-    let next = |label: &'static str, id: &'static str, page| Button::new(label)
-        .control_size(ControlSize::Large).variant(if page == 2 && !s.voice_ui.ready { ButtonVariant::GhostMuted } else { ButtonVariant::Contrast })
-        .on_press(move |s: &mut CompanionState| s.setup_page = Some(page)).build(k).key(id);
+    let next = |label: &'static str, id: &'static str, page| {
+        ui::pixel_glow_btn(
+            label,
+            Some(&ui::ICON_ARROW_RIGHT),
+            false,
+            move |s: &mut CompanionState| s.setup_page = Some(page),
+            id,
+        )
+    };
     match page {
         0 => {
             let t = s.intro_seconds;
             let light = 1. - (1. - (t / 1.25).clamp(0., 1.)).powi(4);
             let write = ((t - 0.16) / 1.18).clamp(0., 1.);
             let fade = ((t - 0.84) / 0.52).clamp(0., 1.);
-            center = center.child(crate::art::light(content_width.min(600.), light))
+            center = center.child(crate::art::light_animated(content_width.min(600.), light, s.wave_time, s.wave_from, s.wave_to, s.wave_morph))
                 .child(crate::art::signature(write))
                 .child(text("RustDive").font(inter_style(if small { 42. } else { 54. }, 610.).lh(62.)).color(text_primary()).opacity(fade))
                 .child(note("Speak or type a task. You can step in at any time.").opacity(fade))
@@ -57,7 +63,7 @@ pub(super) fn welcome(s: &CompanionState, page: usize, k: &Kit, window: (f32, f3
                 .child(next("Get started", "intro-go", 1));
         }
         1 => {
-            center = center.child(crate::art::light(content_width.min(470.), 1.))
+            center = center.child(crate::art::light_animated(content_width.min(500.), 1., s.wave_time, s.wave_from, s.wave_to, s.wave_morph))
                 .child(heading("Set up voice input"))
                 .child(note("Choose a language for local transcription. You can also continue with text."))
                 .child(note("Your chosen model receives commands and screen context."))
@@ -92,7 +98,6 @@ pub(super) fn welcome(s: &CompanionState, page: usize, k: &Kit, window: (f32, f3
                 if let Some(p) = s.providers.iter().find(|p| &p.kind == kind) {
                     let is_ready = p.signed_in == Some(true);
                     let is_busy = s.connecting.as_ref() == Some(&p.kind);
-                    let email_badge = p.account_email.as_deref().map(|e| ui::status_pill(e, text_muted()));
                     let detail = if let Some(old) = p.needs_update() {
                         old.message(p.kind.short_name())
                     } else if is_busy {
@@ -102,7 +107,10 @@ pub(super) fn welcome(s: &CompanionState, page: usize, k: &Kit, window: (f32, f3
                             "Installing CLI…".into()
                         }
                     } else if is_ready {
-                        format!("{} · {} models ready", p.protocol, p.models.len())
+                        match p.account_email.as_deref() {
+                            Some(email) => format!("{email}  ·  {} models ready", p.models.len()),
+                            None => format!("{}  ·  {} models ready", p.protocol, p.models.len()),
+                        }
                     } else if p.installed {
                         "CLI detected · Sign in with your subscription".into()
                     } else if crate::dependencies::package(&p.kind).is_some() {
@@ -118,7 +126,7 @@ pub(super) fn welcome(s: &CompanionState, page: usize, k: &Kit, window: (f32, f3
                     checklist = checklist.child(ui::agent_row(
                         &p.kind,
                         p.short_label.clone(),
-                        email_badge,
+                        None,
                         detail,
                         trailing,
                         p.kind == s.cfg_snapshot.provider && p.installed,
@@ -165,24 +173,23 @@ pub(super) fn welcome(s: &CompanionState, page: usize, k: &Kit, window: (f32, f3
                         .center()
                         .pt(6.)
                         .child(
-                            Button::new("Choose model")
-                                .variant(ButtonVariant::Neutral)
-                                .control_size(ControlSize::Large)
-                                .on_press(|s: &mut CompanionState| s.finish_setup(true))
-                                .build(k)
-                                .radius(8.)
-                                .press_scale(0.97)
-                                .key("choose-model"),
+                            ui::glass_pill_btn(
+                                "Choose model",
+                                None,
+                                None,
+                                false,
+                                |s: &mut CompanionState| s.finish_setup(true),
+                                "choose-model",
+                            ),
                         )
                         .child(
-                            Button::new("Open RustDive")
-                                .variant(ButtonVariant::Contrast)
-                                .control_size(ControlSize::Large)
-                                .on_press(|s: &mut CompanionState| s.finish_setup(false))
-                                .build(k)
-                                .radius(8.)
-                                .press_scale(0.97)
-                                .key("finish"),
+                            ui::pixel_glow_btn(
+                                "Open RustDive",
+                                Some(&ui::ICON_ARROW_RIGHT),
+                                false,
+                                |s: &mut CompanionState| s.finish_setup(false),
+                                "finish",
+                            ),
                         ),
                 );
         }
@@ -197,12 +204,23 @@ pub(super) fn welcome(s: &CompanionState, page: usize, k: &Kit, window: (f32, f3
             .fill(if page == i { text_primary() } else { border_strong() }));
     }
     col().w_full().h_full().fill(bg_void())
-        .child(row().w_full().h(if small { 48. } else { 68. }).px(24.).justify_between().items_center()
-            .child(Button::new("Back").variant(ButtonVariant::GhostMuted).disabled(page == 0)
-                .on_press(move |s: &mut CompanionState| s.setup_page = Some(page.saturating_sub(1)))
-                .build(k).key("intro-back").opacity(if page == 0 { 0. } else { 1. }))
-            .child(Button::new("Skip setup").variant(ButtonVariant::GhostMuted)
-                .on_press(|s: &mut CompanionState| s.finish_setup(false)).build(k).key("intro-skip")))
+        .child(row().w_full().h(if small { 52. } else { 68. }).px(24.).justify_between().items_center()
+            .child(ui::glass_pill_btn(
+                "Back",
+                Some(&ui::ICON_ARROW_LEFT),
+                None,
+                page == 0,
+                move |s: &mut CompanionState| s.setup_page = Some(page.saturating_sub(1)),
+                "intro-back",
+            ))
+            .child(ui::glass_pill_btn(
+                "Skip setup",
+                None,
+                Some(&ui::ICON_ARROW_RIGHT),
+                false,
+                |s: &mut CompanionState| s.finish_setup(false),
+                "intro-skip",
+            )))
         .child(center).child(dots)
 }
 

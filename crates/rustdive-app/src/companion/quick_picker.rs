@@ -144,11 +144,7 @@ pub(super) fn overlay(s: &CompanionState, k: &Kit) -> Option<El> {
             .items_center()
             .gap(7.)
             .px(4.)
-            .child(icon(ui::provider_icon(&p.kind), 13.5).color(if is_selected_provider {
-                text_primary()
-            } else {
-                text_muted()
-            }))
+            .child(icon(ui::provider_icon(&p.kind), 14.).color(ui::provider_brand_color(&p.kind)))
             .child(
                 text(p.short_label.clone())
                     .font(inter_style(12., 600.).lh(15.))

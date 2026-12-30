@@ -149,44 +149,47 @@ impl CompanionState {
 
 pub(super) fn controls(s: &CompanionState, p: &ProviderStatus, k: &Kit, prefix: &str) -> El {
     let kind = p.kind.clone();
-    let mut actions = row().gap(6.).items_center().flex_wrap();
+    let mut actions = row().gap(8.).items_center();
     let confirm = s.signout_confirm.as_ref() == Some(&kind);
     let busy = s.connecting.is_some() || s.live_status.running || s.test_running;
     if p.kind.is_byok() || p.signed_in != Some(true) || s.connecting.as_ref() == Some(&kind) {
         actions = actions.child(super::providers::provider_button(s, p, k, prefix));
     }
-    if p.installed && p.outdated.is_none() && !kind.is_byok() && p.signed_in != Some(false) && s.connecting.is_none() {
+    if p.installed && p.outdated.is_none() && !kind.is_byok() && p.signed_in == Some(true) && s.connecting.is_none() {
         if confirm {
             actions = actions.child(
                 Button::new("Cancel")
+                    .control_size(ControlSize::Small)
                     .variant(ButtonVariant::GhostMuted)
                     .on_press(|s: &mut CompanionState| {
                         s.signout_confirm = None;
                         s.connection_note = None;
                     })
                     .build(k)
+                    .h(30.)
                     .key(format!("{prefix}-cancel-{}", p.id)),
             );
         }
-        actions = actions.child(
-            Button::new(if confirm {
-                "Confirm sign out"
-            } else {
-                "Sign out"
-            })
-            .control_size(ControlSize::Small)
-            .skin(if confirm {
-                ui::destructive_skin(k)
-            } else {
-                ui::outline_skin(k)
-            })
-            .disabled(busy || s.discovering_providers)
-            .on_press(move |s: &mut CompanionState| s.connect_provider(kind.clone(), true, true))
-            .build(k)
-            .radius(7.)
-            .press_scale(0.97)
-            .key(format!("{prefix}-out-{}", p.id)),
-        );
+        actions = actions.child(if confirm {
+            Button::new("Confirm sign out")
+                .control_size(ControlSize::Small)
+                .skin(ui::destructive_skin(k))
+                .disabled(busy || s.discovering_providers)
+                .on_press(move |s: &mut CompanionState| s.connect_provider(kind.clone(), true, true))
+                .build(k)
+                .h(30.)
+                .radius(8.)
+                .press_scale(0.97)
+                .key(format!("{prefix}-out-{}", p.id))
+        } else {
+            ui::t3_outline_btn(
+                "Sign out",
+                k,
+                busy || s.discovering_providers,
+                move |s: &mut CompanionState| s.connect_provider(kind.clone(), true, true),
+                format!("{prefix}-out-{}", p.id),
+            )
+        });
     }
     actions
 }
