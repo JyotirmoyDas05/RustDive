@@ -318,15 +318,17 @@ pub(super) fn startup_notice(provider: &ProviderKind, (width, height): (f32, f32
         copy = copy.child(text("The first launch can take a few seconds.")
             .truncate().font(inter_style(12.5, 430.).lh(17.)).color(text_muted()));
     }
-    row().key("cli-startup").role("status").label(title)
-        .pin(None, None, Some(inset), Some(inset))
-        .w((width - 2. * inset).clamp(0., if compact { 228. } else { 290. }))
-        .items_center().gap(12.).px(14.).py(if compact { 9. } else { 13. })
-        .fill(bg_elevated()).border(1., border_strong()).radius(13.)
-        .shadow(5., 18., bg_void().alpha(0.4))
-        .children((height >= 270.).then(|| row().size(30., 30.).radius(8.).center().fill(bg_hover())
-            .child(icon(&ICON_TERMINAL, 16.).color(accent()))))
-        .child(copy)
+    ui::glass_surface(
+        row().key("cli-startup").role("status").label(title)
+            .pin(None, None, Some(inset), Some(inset))
+            .w((width - 2. * inset).clamp(0., if compact { 228. } else { 290. }))
+            .items_center().gap(12.).px(14.).py(if compact { 9. } else { 13. })
+            .children((height >= 270.).then(|| row().size(30., 30.).radius(8.).center().fill(Color::srgb(0xFFFFFF).alpha(0.08))
+                .child(icon(&ICON_TERMINAL, 16.).color(accent()))))
+            .child(copy),
+        14.,
+        false,
+    )
 }
 
 pub(super) fn voice_setup(s: &CompanionState, k: &Kit) -> El {

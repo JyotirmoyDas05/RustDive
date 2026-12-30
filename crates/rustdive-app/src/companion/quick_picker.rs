@@ -357,40 +357,50 @@ pub(super) fn overlay(s: &CompanionState, k: &Kit) -> Option<El> {
             ),
         );
 
-    let card = col()
-        .key("quick-picker-card")
-        .w_full()
-        .max_w(440.)
-        .h(500.)
-        .max_h(540.)
-        .px(16.)
-        .py(16.)
-        .gap(10.)
-        .radius(14.)
-        .fill(ui::surface_popover())
-        .border(1., ui::hairline_strong())
-        .child(header)
-        .child(search)
-        .children(effort_row)
-        .child(
-            list.key("quick-picker-scroll")
-                .grow(1.)
-                .shrink()
-                .min_h(0.)
-                .scroll(ScrollSpec::default())
-                .clip_rounded(0.)
-                .scroll_bar_styled(ui::t3_scrollbar()),
-        )
-        .child(footer);
+    let card = ui::glass_modal(
+        col()
+            .key("quick-picker-card")
+            .w_full()
+            .max_w(440.)
+            .h(500.)
+            .max_h(540.)
+            .px(16.)
+            .py(16.)
+            .gap(10.)
+            .child(header)
+            .child(search)
+            .children(effort_row)
+            .child(
+                list.key("quick-picker-scroll")
+                    .grow(1.)
+                    .shrink()
+                    .min_h(0.)
+                    .scroll(ScrollSpec::default())
+                    .clip_rounded(0.)
+                    .scroll_bar_styled(ui::t3_scrollbar()),
+            )
+            .child(footer),
+        16.,
+    );
+
+    let scrim = el()
+        .key("quick-picker-scrim")
+        .pin(Some(0.), Some(0.), Some(0.), Some(0.))
+        .fill(Color::srgb(0x000000).alpha(0.45))
+        .backdrop_blur(rune::BackdropBlur::new(5.0))
+        .on_press(|s: &mut CompanionState| {
+            s.quick_picker_open = false;
+            s.quick_picker_filter = TextEdit::new("");
+        });
 
     Some(
         row()
             .key("quick-picker-backdrop")
             .pin(Some(0.), Some(0.), Some(0.), Some(0.))
-            .fill(Color::srgb(0x000000).alpha(0.55))
             .center()
             .px(20.)
             .py(20.)
+            .child(scrim)
             .child(card),
     )
 }

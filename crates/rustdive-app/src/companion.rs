@@ -300,6 +300,7 @@ pub struct CompanionState {
     quick_picker_filter: TextEdit,
     palette_open: bool,
     palette_filter: TextEdit,
+    palette_selected: usize,
     sidebar_filter: TextEdit,
     expanded_events: std::collections::HashSet<String>,
     timeline_scrolled_up: bool,
@@ -388,6 +389,7 @@ impl CompanionState {
             quick_picker_filter: TextEdit::new(""),
             palette_open: false,
             palette_filter: TextEdit::new(""),
+            palette_selected: 0,
             sidebar_filter: TextEdit::new(""),
             expanded_events: std::collections::HashSet::new(),
             timeline_scrolled_up: false,
@@ -549,6 +551,7 @@ impl CompanionState {
             quick_picker_filter: TextEdit::new(""),
             palette_open: false,
             palette_filter: TextEdit::new(""),
+            palette_selected: 0,
             sidebar_filter: TextEdit::new(""),
             expanded_events: std::collections::HashSet::new(),
             timeline_scrolled_up: false,
@@ -1676,7 +1679,7 @@ pub fn view(s: &CompanionState, cx: &mut Cx<CompanionState>) -> El {
             } else {
                 col().w_full().grow(1.).shrink().min_h(0.)
                     .child(timeline::build_timeline_pane(s, &k, layout.stack).children(notice.take()))
-                    .child(input)
+                    .child(input.pin(Some(0.), None, Some(0.), Some(0.)))
             }
         }
         ActiveTab::Models => settings::model::build_models_pane(s, &k, layout.stack),
@@ -1754,7 +1757,9 @@ fn handle_key_capture(s: &mut CompanionState, ev: &KeyEvent, _tx: &mut Tx) -> bo
         if primary_mod && !ev.mods.alt && is_k && s.setup_page.is_none() {
             s.palette_open = !s.palette_open;
             s.palette_filter = TextEdit::new("");
+            s.palette_selected = 0;
             if s.palette_open {
+                s.palette_filter.focused = true;
                 s.quick_picker_open = false;
             }
             return true;
@@ -1763,11 +1768,26 @@ fn handle_key_capture(s: &mut CompanionState, ev: &KeyEvent, _tx: &mut Tx) -> bo
             if s.palette_open {
                 s.palette_open = false;
                 s.palette_filter = TextEdit::new("");
+                s.palette_selected = 0;
                 return true;
             }
             if s.quick_picker_open {
                 s.quick_picker_open = false;
                 s.quick_picker_filter = TextEdit::new("");
+                return true;
+            }
+        }
+        if s.palette_open {
+            if ev.key == Key::Down {
+                command_palette::move_selection(s, 1);
+                return true;
+            }
+            if ev.key == Key::Up {
+                command_palette::move_selection(s, -1);
+                return true;
+            }
+            if ev.key == Key::Enter {
+                command_palette::run_selected(s);
                 return true;
             }
         }

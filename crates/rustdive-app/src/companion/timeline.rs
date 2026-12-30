@@ -89,7 +89,13 @@ pub(super) fn composer(s: &CompanionState, k: &Kit, stack: bool) -> El {
     }
         else if !s.voice_ui.partial_transcript.is_empty() { Some(&s.voice_ui.partial_transcript) }
         else { s.toast.as_ref() };
-    let mut panel = col().w_full().px(28.).pb(26.).pt(14.).gap(10.).fill(bg_void());
+    let mut panel = col()
+        .w_full()
+        .px(28.)
+        .pb(20.)
+        .pt(14.)
+        .gap(9.)
+        .gradient(Color::TRANSPARENT, bg_void().alpha(0.72));
     if let Some(ref net_msg) = s.live_status.network_prompt {
         let badge = s
             .live_status
@@ -180,13 +186,18 @@ pub(super) fn composer(s: &CompanionState, k: &Kit, stack: bool) -> El {
         .gap(6.)
         .radius(999.)
         .items_center()
-        .fill(ui::surface_tile())
-        .border(1., ui::hairline())
-        .hover(bg_hover())
+        .fill(Color::srgb(0x16161E).alpha(0.68))
+        .backdrop_blur(rune::BackdropBlur::new(14.0).saturate(1.5))
+        .border(1., Color::srgb(0xFFFFFF).alpha(0.11))
+        .hover(Color::srgb(0xFFFFFF).alpha(0.10))
         .press_scale(0.97)
         .on_press(|s: &mut CompanionState| {
             s.quick_picker_open = !s.quick_picker_open;
             s.quick_picker_filter = TextEdit::new("");
+            if s.quick_picker_open {
+                s.quick_picker_filter.focused = true;
+                s.palette_open = false;
+            }
         })
         .child(ui::provider_glyph(&s.cfg_snapshot.provider, 14.5))
         .child(
@@ -206,9 +217,10 @@ pub(super) fn composer(s: &CompanionState, k: &Kit, stack: bool) -> El {
         .gap(5.)
         .radius(999.)
         .items_center()
-        .fill(ui::surface_tile())
-        .border(1., ui::hairline())
-        .hover(bg_hover())
+        .fill(Color::srgb(0x16161E).alpha(0.68))
+        .backdrop_blur(rune::BackdropBlur::new(14.0).saturate(1.5))
+        .border(1., Color::srgb(0xFFFFFF).alpha(0.11))
+        .hover(Color::srgb(0xFFFFFF).alpha(0.10))
         .press_scale(0.97)
         .on_press(|s: &mut CompanionState| s.cycle_effort())
         .child(
@@ -227,9 +239,10 @@ pub(super) fn composer(s: &CompanionState, k: &Kit, stack: bool) -> El {
         .gap(5.)
         .radius(999.)
         .items_center()
-        .fill(if ultra_on { ui::emerald().alpha(0.13) } else { ui::surface_tile() })
-        .border(1., if ultra_on { ui::emerald().alpha(0.35) } else { ui::hairline() })
-        .hover(bg_hover())
+        .fill(if ultra_on { ui::emerald().alpha(0.16) } else { Color::srgb(0x16161E).alpha(0.68) })
+        .backdrop_blur(rune::BackdropBlur::new(14.0).saturate(1.5))
+        .border(1., if ultra_on { ui::emerald().alpha(0.38) } else { Color::srgb(0xFFFFFF).alpha(0.11) })
+        .hover(Color::srgb(0xFFFFFF).alpha(0.10))
         .press_scale(0.97)
         .on_press(|s: &mut CompanionState| s.toggle_ultra_fast())
         .child(icon(&ICON_BOLT, 11.5).color(if ultra_on { ui::emerald() } else { text_dim() }))
@@ -248,14 +261,19 @@ pub(super) fn composer(s: &CompanionState, k: &Kit, stack: bool) -> El {
         .gap(5.)
         .radius(999.)
         .items_center()
-        .fill(ui::surface_tile())
-        .border(1., ui::hairline())
-        .hover(bg_hover())
+        .fill(Color::srgb(0x16161E).alpha(0.68))
+        .backdrop_blur(rune::BackdropBlur::new(14.0).saturate(1.5))
+        .border(1., Color::srgb(0xFFFFFF).alpha(0.11))
+        .hover(Color::srgb(0xFFFFFF).alpha(0.10))
         .press_scale(0.97)
         .on_press(|s: &mut CompanionState| {
             s.palette_open = !s.palette_open;
             s.palette_filter = TextEdit::new("");
-            s.quick_picker_open = false;
+            s.palette_selected = 0;
+            if s.palette_open {
+                s.palette_filter.focused = true;
+                s.quick_picker_open = false;
+            }
         })
         .child(icon(&ui::ICON_CMD, 11.5).color(text_dim()))
         .child(
@@ -264,9 +282,11 @@ pub(super) fn composer(s: &CompanionState, k: &Kit, stack: bool) -> El {
                 .color(text_dim()),
         );
 
-    let frame = top_row.key("composer-frame").pl(16.).pr(9.).py(9.)
-        .fill(bg_elevated()).radius(28.)
-        .border(1., if s.goal_edit.focused { accent().alpha(0.8) } else { border_strong() });
+    let frame = ui::glass_surface(
+        top_row.key("composer-frame").pl(16.).pr(9.).py(9.),
+        28.,
+        s.goal_edit.focused,
+    );
     let footer_bar = if stack {
         row()
             .w_full()
@@ -361,8 +381,8 @@ pub(super) fn build_timeline_pane(s: &CompanionState, k: &Kit, stack: bool) -> E
         row().gap(16.).items_center().child(description).child(actions)
     }.w_full().px(inset).pt(14.).pb(16.).border_sides([0., 0., 1., 0.], ui::hairline());
 
-    // Chronological T3-style turn layout (oldest -> newest, auto-following bottom via stick_bottom)
-    let mut feed = col().w_full().px(inset).py(16.).gap(if s.details { 8. } else { 10. });
+    // Chronological T3-style turn layout (extra bottom padding lets cards glide smoothly behind the frosted composer!)
+    let mut feed = col().w_full().px(inset).pt(16.).pb(132.).gap(if s.details { 8. } else { 10. });
     for (idx, ev) in run.events.iter().enumerate() {
         if !s.details {
             match ev.kind {
@@ -690,30 +710,31 @@ pub(super) fn build_timeline_pane(s: &CompanionState, k: &Kit, stack: bool) -> E
     let scroll_key = format!("feed-{}-{}", run.run_id, s.details);
     let jump_key = scroll_key.clone();
     let jump_pill = s.timeline_scrolled_up.then(|| {
-        row()
-            .key("timeline-jump-bottom")
-            .pin(None, None, Some(22.), Some(14.))
-            .role("button")
-            .label("Jump to latest")
-            .h(32.)
-            .px(13.)
-            .gap(6.)
-            .radius(999.)
-            .items_center()
-            .fill(ui::surface_popover())
-            .border(1., ui::hairline_strong())
-            .hover(bg_hover())
-            .press_scale(0.97)
-            .on_press(move |s: &mut CompanionState, tx: &mut Tx| {
-                s.timeline_scrolled_up = false;
-                tx.scroll_to_bottom(jump_key.as_str());
-            })
-            .child(icon(&ui::ICON_ARROW_DOWN, 13.).color(text_primary()))
-            .child(
-                text("Jump to latest")
-                    .font(inter_style(12., 540.).lh(15.))
-                    .color(text_primary()),
-            )
+        ui::glass_surface(
+            row()
+                .key("timeline-jump-bottom")
+                .pin(None, None, Some(22.), Some(122.))
+                .role("button")
+                .label("Jump to latest")
+                .h(32.)
+                .px(13.)
+                .gap(6.)
+                .items_center()
+                .hover(Color::srgb(0xFFFFFF).alpha(0.12))
+                .press_scale(0.97)
+                .on_press(move |s: &mut CompanionState, tx: &mut Tx| {
+                    s.timeline_scrolled_up = false;
+                    tx.scroll_to_bottom(jump_key.as_str());
+                })
+                .child(icon(&ui::ICON_ARROW_DOWN, 13.).color(text_primary()))
+                .child(
+                    text("Jump to latest")
+                        .font(inter_style(12., 540.).lh(15.))
+                        .color(text_primary()),
+                ),
+            999.,
+            false,
+        )
     });
 
     col()

@@ -85,6 +85,40 @@ pub(super) fn t3_scrollbar() -> rune_kit::ScrollBarStyle {
     )
 }
 
+/// T3 Code-style GPU frosted glass treatment (`backdrop_blur` + vibrancy + top-lit specular rim + shadow).
+pub(super) fn glass_modal(card: El, radius: f32) -> El {
+    card.radius(radius)
+        .continuous_corners()
+        .fill(Color::srgb(0x121218).alpha(0.76))
+        .backdrop_blur(rune::BackdropBlur::new(24.0).saturate(1.65))
+        .border_gradient(
+            1.0,
+            Color::srgb(0xFFFFFF).alpha(0.18),
+            Color::srgb(0xFFFFFF).alpha(0.05),
+        )
+        .shadow(16.0, 42.0, Color::srgb(0x000000).alpha(0.62))
+}
+
+/// Lighter GPU frosted glass treatment for floating pills, composer dock, and notices.
+pub(super) fn glass_surface(node: El, radius: f32, focused: bool) -> El {
+    let top_rim = if focused {
+        Color::srgb(0xFFFFFF).alpha(0.32)
+    } else {
+        Color::srgb(0xFFFFFF).alpha(0.15)
+    };
+    let bot_rim = if focused {
+        Color::srgb(0xFFFFFF).alpha(0.12)
+    } else {
+        Color::srgb(0xFFFFFF).alpha(0.04)
+    };
+    node.radius(radius)
+        .continuous_corners()
+        .fill(Color::srgb(0x15151C).alpha(0.72))
+        .backdrop_blur(rune::BackdropBlur::new(18.0).saturate(1.55))
+        .border_gradient(1.0, top_rim, bot_rim)
+        .shadow(8.0, 24.0, Color::srgb(0x000000).alpha(0.45))
+}
+
 // --- Official T3 Code Provider SVG Icons ---
 
 // OpenAI / Codex official logo (from T3 Code logoPaths.ts, viewBox 100 100 411 411)
@@ -212,7 +246,6 @@ pub(super) fn provider_brand_color(kind: &ProviderKind) -> Color {
 
 // --- T3 Code + Aceternity semantic tokens ---
 pub(super) fn surface_card() -> Color { Color::srgb(0x0C0C0F) }
-pub(super) fn surface_popover() -> Color { Color::srgb(0x111116) }
 pub(super) fn surface_tile() -> Color { Color::srgb(0x16161B) }
 pub(super) fn hairline() -> Color { Color::srgb(0x222229) }
 pub(super) fn hairline_strong() -> Color { Color::srgb(0x32323C) }
