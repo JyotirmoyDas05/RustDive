@@ -1838,29 +1838,29 @@ pub fn run_rune_companion(deps: Arc<AppDeps>) {
             }
             #[cfg(unix)]
             crate::notch::attach(ready_handle.clone());
-            // Smooth 30fps wave & intro animation while on onboarding pages (0% idle work otherwise).
+            // Silky 60fps GPU-composited wave & intro tick (only active on onboarding pages 0 & 1).
             let wave_handle = ready_handle.clone();
             ready_deps.runtime.spawn(async move {
                 let mut last = std::time::Instant::now();
                 loop {
-                    let dt = last.elapsed().as_secs_f32().min(0.1);
+                    let dt = last.elapsed().as_secs_f32().min(0.05);
                     last = std::time::Instant::now();
                     let (tx, rx) = tokio::sync::oneshot::channel();
                     wave_handle.update(move |s, _| {
-                        let on_setup = s.setup_page.is_some();
-                        if on_setup {
+                        let animate = matches!(s.setup_page, Some(0 | 1));
+                        if animate {
                             if s.intro_seconds < 1.5 {
                                 s.intro_seconds = (s.intro_seconds + dt).min(1.5);
                             }
                             s.wave_time += dt;
                             if s.wave_morph < 1.0 {
-                                s.wave_morph = (s.wave_morph + dt * 1.9).min(1.0);
+                                s.wave_morph = (s.wave_morph + dt * 2.4).min(1.0);
                             }
                         }
-                        let _ = tx.send(on_setup);
+                        let _ = tx.send(animate);
                     });
                     let active = rx.await.unwrap_or(false);
-                    tokio::time::sleep(Duration::from_millis(if active { 33 } else { 350 })).await;
+                    tokio::time::sleep(Duration::from_millis(if active { 16 } else { 350 })).await;
                 }
             });
             let updates = ready_handle.clone();

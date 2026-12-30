@@ -1,4 +1,6 @@
-//! Original Rune artwork with live-animated Gemini-style morphing rainbow ribbon.
+//! Original, GPU-cached Rune artwork.
+//! All 5 Gemini-style ribbon presets are rasterized once and cached as stable `Pixels` textures
+//! so `view()` does zero per-frame CPU rasterization or GPU texture uploads (silky 60fps).
 use rune::{El, Pixels, el};
 use std::sync::OnceLock;
 use tiny_skia::{
@@ -39,7 +41,6 @@ pub fn sidebar_mark(height: f32) -> El {
 
 #[derive(Clone, Copy)]
 struct RibbonShape {
-    // Bezier geometry parameters (in 700x200 space)
     c1x: f32,
     c1y_base: f32,
     c1y_span: f32,
@@ -54,8 +55,6 @@ struct RibbonShape {
     c4x: f32,
     c4y_base: f32,
     c4y_span: f32,
-    wave_amp: f32,
-    wave_freq: f32,
     palette: [(u8, u8, u8); 5],
 }
 
@@ -67,7 +66,6 @@ const SHAPES: [RibbonShape; 5] = [
         mid_y_base: 112., mid_y_span: -22.,
         c3x: 485., c3y_base: -52., c3y_span: 239.,
         c4x: 525., c4y_base: 168., c4y_span: -72.,
-        wave_amp: 14., wave_freq: 2.2,
         palette: [(169, 115, 251), (255, 157, 197), (255, 205, 146), (241, 140, 193), (120, 231, 206)],
     },
     // 1: GigaAM — high-arc double-helix bloom
@@ -77,7 +75,6 @@ const SHAPES: [RibbonShape; 5] = [
         mid_y_base: 92., mid_y_span: 20.,
         c3x: 455., c3y_base: 235., c3y_span: -255.,
         c4x: 580., c4y_base: 30., c4y_span: 140.,
-        wave_amp: 18., wave_freq: 3.1,
         palette: [(99, 102, 241), (56, 189, 248), (192, 132, 252), (244, 114, 182), (45, 212, 191)],
     },
     // 2: Qwen3-ASR — wide ocean swell
@@ -87,7 +84,6 @@ const SHAPES: [RibbonShape; 5] = [
         mid_y_base: 105., mid_y_span: -10.,
         c3x: 430., c3y_base: 10., c3y_span: 185.,
         c4x: 545., c4y_base: 195., c4y_span: -155.,
-        wave_amp: 16., wave_freq: 1.7,
         palette: [(59, 130, 246), (34, 211, 238), (52, 211, 153), (129, 140, 248), (192, 132, 252)],
     },
     // 3: Whisper Urdu — calligraphic golden-rose twist
@@ -97,7 +93,6 @@ const SHAPES: [RibbonShape; 5] = [
         mid_y_base: 84., mid_y_span: 36.,
         c3x: 505., c3y_base: 195., c3y_span: -200.,
         c4x: 555., c4y_base: 18., c4y_span: 165.,
-        wave_amp: 15., wave_freq: 2.7,
         palette: [(236, 72, 153), (251, 146, 60), (250, 204, 21), (244, 114, 182), (168, 85, 247)],
     },
     // 4: Parakeet Ultra — radiant harmonic fan
@@ -107,106 +102,46 @@ const SHAPES: [RibbonShape; 5] = [
         mid_y_base: 100., mid_y_span: 0.,
         c3x: 425., c3y_base: -60., c3y_span: 275.,
         c4x: 595., c4y_base: 190., c4y_span: -180.,
-        wave_amp: 20., wave_freq: 3.6,
         palette: [(34, 211, 238), (43, 92, 253), (139, 92, 246), (236, 72, 153), (52, 211, 153)],
     },
 ];
 
-fn lerp(a: f32, b: f32, t: f32) -> f32 {
-    a + (b - a) * t
-}
-
-fn lerp_rgb(a: (u8, u8, u8), b: (u8, u8, u8), t: f32) -> (u8, u8, u8) {
-    (
-        lerp(a.0 as f32, b.0 as f32, t).round() as u8,
-        lerp(a.1 as f32, b.1 as f32, t).round() as u8,
-        lerp(a.2 as f32, b.2 as f32, t).round() as u8,
-    )
-}
-
-fn blend_shape(from: usize, to: usize, morph: f32) -> RibbonShape {
-    let a = SHAPES[from % SHAPES.len()];
-    let b = SHAPES[to % SHAPES.len()];
-    let t = 1. - (1. - morph.clamp(0., 1.)).powi(3);
-    RibbonShape {
-        c1x: lerp(a.c1x, b.c1x, t),
-        c1y_base: lerp(a.c1y_base, b.c1y_base, t),
-        c1y_span: lerp(a.c1y_span, b.c1y_span, t),
-        c2x: lerp(a.c2x, b.c2x, t),
-        c2y_base: lerp(a.c2y_base, b.c2y_base, t),
-        c2y_span: lerp(a.c2y_span, b.c2y_span, t),
-        mid_y_base: lerp(a.mid_y_base, b.mid_y_base, t),
-        mid_y_span: lerp(a.mid_y_span, b.mid_y_span, t),
-        c3x: lerp(a.c3x, b.c3x, t),
-        c3y_base: lerp(a.c3y_base, b.c3y_base, t),
-        c3y_span: lerp(a.c3y_span, b.c3y_span, t),
-        c4x: lerp(a.c4x, b.c4x, t),
-        c4y_base: lerp(a.c4y_base, b.c4y_base, t),
-        c4y_span: lerp(a.c4y_span, b.c4y_span, t),
-        wave_amp: lerp(a.wave_amp, b.wave_amp, t),
-        wave_freq: lerp(a.wave_freq, b.wave_freq, t),
-        palette: [
-            lerp_rgb(a.palette[0], b.palette[0], t),
-            lerp_rgb(a.palette[1], b.palette[1], t),
-            lerp_rgb(a.palette[2], b.palette[2], t),
-            lerp_rgb(a.palette[3], b.palette[3], t),
-            lerp_rgb(a.palette[4], b.palette[4], t),
-        ],
-    }
-}
-
-/// Live-animated Gemini-style rainbow wave that ripples continuously and morphs on model taps.
-pub fn light_animated(
-    width: f32,
-    reveal: f32,
-    time: f32,
-    preset_from: usize,
-    preset_to: usize,
-    morph: f32,
-) -> El {
-    let s = blend_shape(preset_from, preset_to, morph);
+fn render_preset(shape: RibbonShape) -> Pixels {
     let mut frame = Pixmap::new(700, 200).unwrap();
     let mut pen = Paint::default();
     pen.anti_alias = true;
 
-    let pulse = (1. - morph.clamp(0., 1.)) * 14. * (morph * std::f32::consts::PI).sin();
-    let strands = 42;
+    let strands = 48;
     for i in 0..strands {
         let u = i as f32 / (strands - 1) as f32;
-        let phase = time * 1.8 + u * s.wave_freq * std::f32::consts::PI;
-        let ripple_l = phase.sin() * (s.wave_amp + pulse);
-        let ripple_r = (phase + 1.35).cos() * (s.wave_amp + pulse);
-        let shift_x = (time * 0.9 + u * 2.5).sin() * 12.;
-
         let mut path = PathBuilder::new();
-        path.move_to(0., 110. + (time * 1.1 + u * 2.).sin() * 4.);
+        path.move_to(0., 110.);
         path.cubic_to(
-            s.c1x + shift_x,
-            s.c1y_base + s.c1y_span * u + ripple_l,
-            s.c2x - shift_x * 0.6,
-            s.c2y_base + s.c2y_span * u - ripple_r * 0.9,
+            shape.c1x,
+            shape.c1y_base + shape.c1y_span * u,
+            shape.c2x,
+            shape.c2y_base + shape.c2y_span * u,
             334.,
-            s.mid_y_base + s.mid_y_span * u + (time * 1.4).sin() * 3.,
+            shape.mid_y_base + shape.mid_y_span * u,
         );
         path.cubic_to(
-            s.c3x + shift_x * 0.6,
-            s.c3y_base + s.c3y_span * u + ripple_r,
-            s.c4x - shift_x,
-            s.c4y_base + s.c4y_span * u - ripple_l * 0.85,
+            shape.c3x,
+            shape.c3y_base + shape.c3y_span * u,
+            shape.c4x,
+            shape.c4y_base + shape.c4y_span * u,
             700.,
-            91. + (time * 1.1 + u * 2. + 1.0).cos() * 4.,
+            91.,
         );
 
         let alpha = (38. + 148. * (u * std::f32::consts::PI).sin().powi(3)).min(220.) as u8;
-        let [c0, c1, c2, c3, c4] = s.palette;
-        let shimmer = (time * 0.45).sin() * 0.05;
+        let [c0, c1, c2, c3, c4] = shape.palette;
         let stops = [
             (0.0, c0.0, c0.1, c0.2, 0),
-            ((0.20 + shimmer).clamp(0.05, 0.35), c0.0, c0.1, c0.2, alpha),
-            ((0.40 + shimmer).clamp(0.25, 0.52), c1.0, c1.1, c1.2, alpha),
-            (0.52, c2.0, c2.1, c2.2, alpha),
-            ((0.68 - shimmer).clamp(0.55, 0.80), c3.0, c3.1, c3.2, alpha),
-            ((0.84 - shimmer).clamp(0.72, 0.95), c4.0, c4.1, c4.2, alpha),
+            (0.22, c0.0, c0.1, c0.2, alpha),
+            (0.42, c1.0, c1.1, c1.2, alpha),
+            (0.54, c2.0, c2.1, c2.2, alpha),
+            (0.68, c3.0, c3.1, c3.2, alpha),
+            (0.84, c4.0, c4.1, c4.2, alpha),
             (1.0, c4.0, c4.1, c4.2, 0),
         ];
         pen.shader = LinearGradient::new(
@@ -224,7 +159,7 @@ pub fn light_animated(
             &path,
             &pen,
             &Stroke {
-                width: 0.95,
+                width: 0.9,
                 ..Stroke::default()
             },
             Transform::identity(),
@@ -233,8 +168,8 @@ pub fn light_animated(
     }
 
     // Soft dark core behind the RustDive mark
-    for radius in (18..82).rev().step_by(2) {
-        pen.set_color(Color::from_rgba8(8, 8, 10, 22));
+    for radius in (18..82).rev().step_by(3) {
+        pen.set_color(Color::from_rgba8(8, 8, 10, 26));
         frame.fill_path(
             &PathBuilder::from_circle(350., 100., radius as f32).unwrap(),
             &pen,
@@ -244,7 +179,6 @@ pub fn light_animated(
         );
     }
     let mark = cursor_pixmap();
-    let bob = (time * 2.1).sin() * 2.0;
     frame.draw_pixmap(
         0,
         0,
@@ -253,13 +187,66 @@ pub fn light_animated(
             quality: tiny_skia::FilterQuality::Bicubic,
             ..Default::default()
         },
-        Transform::from_row(0.8, 0., 0., 0.8, 320., 66. + bob),
+        Transform::from_row(0.8, 0., 0., 0.8, 320., 66.),
         None,
     );
-    let picture = pixels(frame);
-    el().size(width * (0.6 + 0.4 * reveal), width / 3.5)
-        .pixels(&picture)
-        .opacity(reveal)
+    pixels(frame)
+}
+
+fn preset_pixels(index: usize) -> &'static Pixels {
+    static CACHE: [OnceLock<Pixels>; 5] = [
+        OnceLock::new(),
+        OnceLock::new(),
+        OnceLock::new(),
+        OnceLock::new(),
+        OnceLock::new(),
+    ];
+    let idx = index % SHAPES.len();
+    CACHE[idx].get_or_init(|| render_preset(SHAPES[idx]))
+}
+
+/// GPU-composited Gemini-style rainbow wave: zero per-frame CPU rasterization, silky 60fps
+/// breathing + smooth crossfade & scale morph whenever the user taps a speech model.
+pub fn light_animated(
+    width: f32,
+    reveal: f32,
+    time: f32,
+    preset_from: usize,
+    preset_to: usize,
+    morph: f32,
+) -> El {
+    let t = 1. - (1. - morph.clamp(0., 1.)).powi(3);
+    let breathe = 1.0 + 0.025 * (time * 1.9).sin();
+    let w = width * (0.6 + 0.4 * reveal);
+    let h = width / 3.5;
+
+    let mut stage = el().size(w, h).opacity(reveal);
+
+    if t < 0.999 && preset_from != preset_to {
+        let out_scale = 1.0 + 0.06 * t;
+        let out_w = w * out_scale;
+        let out_h = h * out_scale;
+        let out_dx = (w - out_w) * 0.5;
+        let out_dy = (h - out_h) * 0.5;
+        stage = stage.child(
+            el().pin(Some(out_dx), Some(out_dy), None, None)
+                .size(out_w, out_h)
+                .pixels(preset_pixels(preset_from))
+                .opacity((1. - t).powf(1.2)),
+        );
+    }
+
+    let in_scale = breathe * (0.94 + 0.06 * t);
+    let in_w = w * in_scale;
+    let in_h = h * in_scale;
+    let in_dx = (w - in_w) * 0.5;
+    let in_dy = (h - in_h) * 0.5;
+    stage.child(
+        el().pin(Some(in_dx), Some(in_dy), None, None)
+            .size(in_w, in_h)
+            .pixels(preset_pixels(preset_to))
+            .opacity(if preset_from == preset_to { 1. } else { t }),
+    )
 }
 
 pub fn signature(t: f32) -> El {
