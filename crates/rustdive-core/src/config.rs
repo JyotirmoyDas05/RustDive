@@ -399,28 +399,37 @@ impl Default for VoiceConfig {
 pub enum SpeechModel {
     #[default]
     Cohere2Nano,
+    Cohere2Q6,
+    Cohere2Q8,
     Moonshine,
     GigaAm,
     Qwen3Asr,
     WhisperUrdu,
+    WhisperBengali,
     ParakeetUltra,
 }
 
 impl SpeechModel {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 9] = [
         Self::Cohere2Nano,
+        Self::Cohere2Q6,
+        Self::Cohere2Q8,
         Self::Moonshine,
         Self::GigaAm,
         Self::Qwen3Asr,
         Self::WhisperUrdu,
+        Self::WhisperBengali,
         Self::ParakeetUltra,
     ];
     /// Active speech models shown prominently in Voice settings (Cohere 2 Nano is the primary default).
-    pub const PRIMARY: [Self; 5] = [
+    pub const PRIMARY: [Self; 8] = [
         Self::Cohere2Nano,
+        Self::Cohere2Q6,
+        Self::Cohere2Q8,
         Self::GigaAm,
         Self::Qwen3Asr,
         Self::WhisperUrdu,
+        Self::WhisperBengali,
         Self::ParakeetUltra,
     ];
     /// Retired speech models kept accessible via the Legacy models dropdown for existing users.
@@ -434,6 +443,12 @@ impl SpeechModel {
         let name = path.rsplit(['\\', '/']).next().unwrap_or(path).to_ascii_lowercase();
         if name.eq_ignore_ascii_case(Self::WhisperUrdu.file_name()) {
             Self::WhisperUrdu
+        } else if name.eq_ignore_ascii_case(Self::WhisperBengali.file_name()) {
+            Self::WhisperBengali
+        } else if name.eq_ignore_ascii_case(Self::Cohere2Q6.file_name()) {
+            Self::Cohere2Q6
+        } else if name.eq_ignore_ascii_case(Self::Cohere2Q8.file_name()) {
+            Self::Cohere2Q8
         } else if name.contains("cohere") {
             Self::Cohere2Nano
         } else if name.contains("gigaam") {
@@ -451,44 +466,54 @@ impl SpeechModel {
 
     pub fn label(self) -> &'static str {
         match self {
+            Self::Cohere2Q6 => "Cohere Transcribe 2 Q6",
+            Self::Cohere2Q8 => "Cohere Transcribe 2 Q8",
             Self::Cohere2Nano => "Cohere Transcribe 2 Nano",
             Self::Moonshine => "Moonshine Medium",
             Self::GigaAm => "GigaAM v4",
             Self::Qwen3Asr => "Qwen3-ASR",
             Self::WhisperUrdu => "Whisper Small",
+            Self::WhisperBengali => "Whisper Medium",
             Self::ParakeetUltra => "Parakeet Ultra",
         }
     }
 
     pub fn language_summary(self) -> &'static str {
         match self {
-            Self::Cohere2Nano => "14 languages",
+            Self::Cohere2Nano | Self::Cohere2Q6 | Self::Cohere2Q8 => "14 languages",
             Self::Moonshine => "English",
             Self::GigaAm => "Russian + English",
             Self::Qwen3Asr => "Indonesian + English",
             Self::WhisperUrdu => "Urdu",
+            Self::WhisperBengali => "Bengali",
             Self::ParakeetUltra => "Romanian + 24 languages",
         }
     }
 
     pub fn display_name(self) -> &'static str {
         match self {
+            Self::Cohere2Q6 => "Cohere Transcribe 2 (Full Q6)",
+            Self::Cohere2Q8 => "Cohere Transcribe 2 (Full Q8)",
             Self::Cohere2Nano => "Cohere Transcribe 2 Nano (14 languages)",
             Self::Moonshine => "Moonshine Medium (English)",
             Self::GigaAm => "GigaAM v4 (Russian + English)",
             Self::Qwen3Asr => "Qwen3-ASR (Indonesian + English)",
             Self::WhisperUrdu => "Whisper Small (Urdu)",
+            Self::WhisperBengali => "Whisper Medium (Bengali)",
             Self::ParakeetUltra => "Parakeet Ultra (Romanian + 24 languages)",
         }
     }
 
     pub fn languages(self) -> &'static str {
         match self {
+            Self::Cohere2Q6 => "Cohere 2 Full Q6",
+            Self::Cohere2Q8 => "Cohere 2 Full Q8",
             Self::Cohere2Nano => "Cohere 2 (14 lang)",
             Self::Moonshine => "Moonshine (EN)",
             Self::GigaAm => "GigaAM (RU+EN)",
             Self::Qwen3Asr => "Qwen3 (ID+EN)",
             Self::WhisperUrdu => "Urdu (PK)",
+            Self::WhisperBengali => "Bengali (BD)",
             Self::ParakeetUltra => "Parakeet (25 lang)",
         }
     }
@@ -496,18 +521,22 @@ impl SpeechModel {
     pub fn quant_label(self) -> &'static str {
         match self {
             Self::Cohere2Nano | Self::Qwen3Asr | Self::ParakeetUltra => "Q4_K_M",
-            Self::WhisperUrdu => "Q5_K_M",
-            Self::Moonshine | Self::GigaAm => "Q8_0",
+            Self::WhisperUrdu | Self::WhisperBengali => "Q5_K_M",
+            Self::Cohere2Q6 => "Q6_K",
+            Self::Cohere2Q8 | Self::Moonshine | Self::GigaAm => "Q8_0",
         }
     }
 
     pub fn file_name(self) -> &'static str {
         match self {
+            Self::Cohere2Q6 => "cohere-transcribe-2.0-Q6_K.gguf",
+            Self::Cohere2Q8 => "cohere-transcribe-2.0-Q8_0.gguf",
             Self::Cohere2Nano => "cohere-transcribe-2.0-nano-Q4_K_M.gguf",
             Self::Moonshine => "moonshine-streaming-medium-Q8_0.gguf",
             Self::GigaAm => "gigaam-v4-e2e-rnnt-Q8_0.gguf",
             Self::Qwen3Asr => "Qwen3-ASR-0.6B-Q4_K_M.gguf",
             Self::WhisperUrdu => "whisper-small-Q5_K_M.gguf",
+            Self::WhisperBengali => "bengali-whisper-medium-Q5_K_M.gguf",
             Self::ParakeetUltra => "parakeet-ultra-Q4_K_M.gguf",
         }
     }
@@ -516,7 +545,7 @@ impl SpeechModel {
         match self {
             Self::Cohere2Nano => find_cohere_2_nano(),
             Self::Moonshine => find_moonshine_medium(),
-            Self::GigaAm | Self::Qwen3Asr | Self::WhisperUrdu | Self::ParakeetUltra => {
+            Self::Cohere2Q6 | Self::Cohere2Q8 | Self::GigaAm | Self::Qwen3Asr | Self::WhisperUrdu | Self::WhisperBengali | Self::ParakeetUltra => {
                 let base = crate::paths::local_data_root()?.join("RustDive-Computer");
                 ["models", "voice-0.6"]
                     .iter()
@@ -724,6 +753,12 @@ pub struct AppConfig {
     /// Keep the notch off screen. Shortcuts, the tray icon and Esc keep working.
     #[serde(default)]
     pub hide_notch: bool,
+    /// Show notch only while listening or speaking.
+    #[serde(default)]
+    pub speech_only_notch: bool,
+    /// Send partial drafts only with explicit opt-in.
+    #[serde(default)]
+    pub live_word_steer: bool,
     /// Show notch and overlays in screen recordings (Windows WDA_NONE).
     #[serde(default)]
     pub demo_mode: bool,
@@ -797,6 +832,8 @@ impl Default for AppConfig {
             floating_notch: false,
             bottom_notch: false,
             hide_notch: false,
+            speech_only_notch: false,
+            live_word_steer: false,
             demo_mode: false,
             pointer_context: true,
             answers_on_screen: false,

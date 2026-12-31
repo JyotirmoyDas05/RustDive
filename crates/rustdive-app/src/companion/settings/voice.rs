@@ -99,7 +99,7 @@ pub(super) fn voice_settings(s: &CompanionState, k: &Kit, stack: bool, overlays:
                     k,
                 )
             }))
-            .children((s.speech_model == SpeechModel::Cohere2Nano).then(|| {
+            .children(matches!(s.speech_model, SpeechModel::Cohere2Nano | SpeechModel::Cohere2Q6 | SpeechModel::Cohere2Q8).then(|| {
                 toggle_row(
                     "Vietnamese speech (Tiếng Việt)",
                     "Use Vietnamese for speech recognition. Turn off to detect the language automatically.",

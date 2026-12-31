@@ -140,8 +140,11 @@ pub(super) fn control_settings(s: &CompanionState, k: &Kit, stack: bool) -> El {
             )),
     );
     let tasks = section_card("Task execution", col().w_full().gap(10.)
-            .child(toggle_row("Live typing", "Start after three words while typing", s.live_word_steer,
-                "sw-3word", |s| s.live_word_steer = !s.live_word_steer, k))
+            .child(toggle_row("Live typing", "Start after three words while typing", s.cfg_snapshot.live_word_steer,
+                "sw-3word", |s| {
+                    s.cfg_snapshot.live_word_steer = !s.cfg_snapshot.live_word_steer;
+                    s.commit_config(true);
+                }, k))
             .child(toggle_row(
                 "Show agent cursor",
                 "Follow clicks and gestures on screen. The notch shows what RustDive is doing.",
@@ -289,6 +292,48 @@ pub(super) fn control_settings(s: &CompanionState, k: &Kit, stack: bool) -> El {
                 },
                 k,
             )))
+            .child(line().gap(8.)
+                .child(Button::new("Record my voice")
+                    .disabled(s.voice_ui.listening || !s.voice_ui.ready || s.live_status.running)
+                    .on_press(|s: &mut CompanionState| {
+                        if let Some(deps) = &s.deps { deps.voice.enroll_speaker(); }
+                    }).build(k))
+                .child(Button::new("Forget voice")
+                    .disabled(s.voice_ui.enrollment_started.is_some())
+                    .on_press(|s: &mut CompanionState| {
+                        use rustdive_voice::SpeakerProfile;
+                        if let Err(err) = SpeakerProfile::delete(&SpeakerProfile::default_path()) {
+                            s.toast = Some(err.to_string());
+                            return;
+                        }
+                        s.cfg_snapshot.voice.speaker_filter_enabled = false;
+                        s.commit_config(true);
+                        if let Some(deps) = &s.deps { deps.voice.reload(s.cfg_snapshot.voice.clone()); }
+                        s.toast = Some("Voice profile removed.".into());
+                    }).build(k)))
+            .child(text(if s.voice_ui.enrollment_started.is_some() {
+                "Speak alone for a few seconds, then pause.".to_owned()
+            } else {
+                s.voice_ui.enrollment_result.clone().unwrap_or_else(||
+                    "Record a short phrase in a quiet room. Only a local voice profile is saved.".into())
+            }).font(inter_style(11.5, 400.).lh(15.)).color(text_dim()).wrap())
+            .child(toggle_row(
+                "Filter other voices",
+                "Experimental. Waits for complete phrases to compare with your voice. Stop always works.",
+                s.cfg_snapshot.voice.speaker_filter_enabled,
+                "sw-speaker-filter",
+                |s: &mut CompanionState| {
+                    use rustdive_voice::SpeakerProfile;
+                    let enabled = !s.cfg_snapshot.voice.speaker_filter_enabled;
+                    if enabled && SpeakerProfile::load(&SpeakerProfile::default_path()).is_none() {
+                        s.toast = Some("Record your voice first.".into());
+                        return;
+                    }
+                    s.cfg_snapshot.voice.speaker_filter_enabled = enabled;
+                    s.commit_config(true);
+                    if let Some(deps) = &s.deps { deps.voice.reload(s.cfg_snapshot.voice.clone()); }
+                }, k,
+            ))
             .child(toggle_row(
                 "Context speech correction",
                 "Normalize app & channel names from screen context without changing dictated text.",

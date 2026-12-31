@@ -379,11 +379,17 @@ pub(super) fn model_settings(s: &CompanionState, k: &Kit, stack: bool, overlays:
                 k,
             )
         };
+        let vision_needs_update = onejev_status.needs_update || (s.deps.is_none() && s.preview_vision_update);
         let local_models = if onejev_status.is_unified_vision && onejev_status.is_installed() {
             let summary = onejev_status.summary();
             let enabled = s.cfg_snapshot.local_reflex_enabled || s.cfg_snapshot.onejev_enabled;
-            col().w_full().gap(12.).child(toggle_row(
-                "Dive Vision 0.8B (Unified)",
+            let title = if vision_needs_update {
+                "Dive-Vision 0.8B (v1 — update available)"
+            } else {
+                "Dive-Vision 0.8B v2.5 (Unified)"
+            };
+            let mut block = col().w_full().gap(12.).child(toggle_row(
+                title,
                 &summary,
                 enabled,
                 "sw-dive-vision",
@@ -394,7 +400,72 @@ pub(super) fn model_settings(s: &CompanionState, k: &Kit, stack: bool, overlays:
                     s.commit_config(true);
                 },
                 k,
-            ))
+            ));
+            if vision_needs_update {
+                let dl_mb = crate::install::vision_download_mb();
+                let upgrade_row = if let Some(p) = s.ultra_fast_installing {
+                    row()
+                        .w_full()
+                        .items_center()
+                        .justify_between()
+                        .gap(12.0)
+                        .child(
+                            text(format!("Installing Dive-Vision 0.8B v2.5 · {p}%"))
+                                .font(inter_style(12.5, 500.0).lh(16.0))
+                                .color(text_primary()),
+                        )
+                        .child(
+                            row()
+                                .w(140.0)
+                                .h(5.0)
+                                .radius(2.5)
+                                .fill(bg_hover())
+                                .child(el().w(1.4 * p as f32).h(5.0).radius(2.5).fill(text_primary())),
+                        )
+                } else {
+                    let sub = s.ultra_fast_error.clone().unwrap_or_else(|| {
+                        format!(
+                            "Upgrade from v1 to v2.5 for A100 unfrozen vision (90.7% ScreenSpot), Live Eyes & sharper 768-tok reading ({dl_mb} MB)."
+                        )
+                    });
+                    row()
+                        .w_full()
+                        .items_center()
+                        .justify_between()
+                        .gap(12.0)
+                        .pt(10.0)
+                        .border_sides([1., 0., 0., 0.], border_subtle())
+                        .child(
+                            col()
+                                .grow(1.0)
+                                .shrink()
+                                .min_w(0.0)
+                                .gap(2.0)
+                                .child(
+                                    text("Dive-Vision 0.8B v2.5 Upgrade")
+                                        .font(inter_style(12.5, 600.0).lh(16.0))
+                                        .color(text_primary()),
+                                )
+                                .child(
+                                    text(sub)
+                                        .font(inter_style(11.5, 400.0).lh(15.0))
+                                        .color(if s.ultra_fast_error.is_some() { warning_color() } else { text_muted() })
+                                        .wrap(),
+                                ),
+                        )
+                        .child(
+                            Button::new(&format!("Update to v2.5 · {dl_mb} MB"))
+                                .variant(ButtonVariant::Contrast)
+                                .control_size(ControlSize::Small)
+                                .disabled(s.reflex_installing.is_some() || s.onejev_installing.is_some())
+                                .on_press(|s: &mut CompanionState| s.install_ultra_fast_packs(true))
+                                .build(k)
+                                .key("btn-upgrade-dive-vision"),
+                        )
+                };
+                block = block.child(upgrade_row);
+            }
+            block
         } else if reflex_status.model_path.is_none() && !onejev_status.is_installed() {
             let vision_row = if let Some(p) = s.ultra_fast_installing {
                 row()
@@ -403,7 +474,7 @@ pub(super) fn model_settings(s: &CompanionState, k: &Kit, stack: bool, overlays:
                     .justify_between()
                     .gap(12.0)
                     .child(
-                        text(format!("Installing Dive Vision 0.8B · {p}%"))
+                        text(format!("Installing Dive-Vision 0.8B v2.5 · {p}%"))
                             .font(inter_style(12.5, 500.0).lh(16.0))
                             .color(text_primary()),
                     )
@@ -418,7 +489,7 @@ pub(super) fn model_settings(s: &CompanionState, k: &Kit, stack: bool, overlays:
             } else {
                 let sub = s.ultra_fast_error.clone().unwrap_or_else(|| {
                     format!(
-                        "Unified offline desktop reflex, voice filter, and visual verifier. Download size is {} MB.",
+                        "Unified offline desktop reflex, 90.7% ScreenSpot vision, Live Eyes, and voice filter. Download size is {} MB.",
                         crate::install::vision_download_mb()
                     )
                 });
@@ -434,7 +505,7 @@ pub(super) fn model_settings(s: &CompanionState, k: &Kit, stack: bool, overlays:
                             .min_w(0.0)
                             .gap(2.0)
                             .child(
-                                text("Dive Vision 0.8B (Unified)")
+                                text("Dive-Vision 0.8B v2.5 (Unified)")
                                     .font(inter_style(12.5, 500.0).lh(16.0))
                                     .color(text_primary()),
                             )
@@ -446,7 +517,7 @@ pub(super) fn model_settings(s: &CompanionState, k: &Kit, stack: bool, overlays:
                             ),
                     )
                     .child(
-                        Button::new("Install Dive Vision")
+                        Button::new("Install v2.5")
                             .variant(ButtonVariant::Contrast)
                             .control_size(ControlSize::Small)
                             .on_press(|s: &mut CompanionState| s.install_ultra_fast_packs(true))
@@ -575,8 +646,9 @@ pub(super) fn ultra_fast_card(
     onejev_status: &rustdive_providers::OneJevStatus,
 ) -> El {
     let active = s.cfg_snapshot.ultra_fast_mode;
+    let vision_needs_update = onejev_status.needs_update || (s.deps.is_none() && s.preview_vision_update);
     let runtime_ready = reflex_status.server_exe.is_some() && onejev_status.server_exe.is_some();
-    let all_ready = reflex_status.is_ready() && onejev_status.has_vision();
+    let all_ready = reflex_status.is_ready() && onejev_status.has_vision() && !vision_needs_update;
 
     let description = if s.cfg_snapshot.provider == ProviderKind::Codex {
         "Reduces reasoning and skips cursor glide. Codex Fast can use more credits."
@@ -596,20 +668,26 @@ pub(super) fn ultra_fast_card(
         let progress = p.min(100);
         card = card.child(col().w_full().gap(8.)
             .child(row().w_full().items_center().justify_between()
-                .child(field_label("Downloading local models"))
+                .child(field_label("Downloading Dive-Vision 0.8B v2.5"))
                 .child(field_label(&format!("{progress}%"))))
             .child(row().w_full().h(4.).radius(2.).fill(bg_hover())
                 .child(el().w_frac(f32::from(progress) / 100.).h_full().radius(2.).fill(accent()))));
     } else if active && !all_ready {
-        let missing_mb = crate::install::ultra_fast_missing_mb();
+        let missing_mb = if vision_needs_update {
+            crate::install::vision_download_mb()
+        } else {
+            crate::install::ultra_fast_missing_mb()
+        };
         let needs_pack = missing_mb > 0;
         let mut info = col().gap(4.).min_w(0.);
         if let Some(error) = &s.ultra_fast_error {
             info = info.child(field_label(error).color(warning_color()).w_full());
+        } else if vision_needs_update {
+            info = info.child(field_label("New Dive-Vision 0.8B v2.5 available (90.7% ScreenSpot & Live Eyes). Upgrade from v1 for sharper local vision.").w_full());
         } else if needs_pack && !runtime_ready {
-            info = info.child(field_label("Install Dive Vision 0.8B and llama.cpp for local processing.").w_full());
+            info = info.child(field_label("Install Dive-Vision 0.8B v2.5 and llama.cpp for local processing.").w_full());
         } else if needs_pack {
-            info = info.child(field_label("Download Dive Vision 0.8B for local processing.").w_full());
+            info = info.child(field_label("Download Dive-Vision 0.8B v2.5 for local processing.").w_full());
         } else if !runtime_ready {
             info = info.child(field_label("Install llama.cpp runtime to run local models.").w_full());
         }
@@ -621,10 +699,12 @@ pub(super) fn ultra_fast_card(
         if needs_pack || !runtime_ready {
             let label = if s.ultra_fast_error.is_some() {
                 if needs_pack { format!("Retry · {missing_mb} MB") } else { "Retry install".into() }
+            } else if vision_needs_update {
+                format!("Update to v2.5 · {missing_mb} MB")
             } else if needs_pack && !runtime_ready {
-                format!("Install · {missing_mb} MB")
+                format!("Install v2.5 · {missing_mb} MB")
             } else if needs_pack {
-                format!("Download · {missing_mb} MB")
+                format!("Download v2.5 · {missing_mb} MB")
             } else {
                 "Install runtime".into()
             };

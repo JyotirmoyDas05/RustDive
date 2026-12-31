@@ -7,10 +7,13 @@ pub(super) fn speech_label(model: SpeechModel) -> &'static str {
 
 pub(super) fn speech_help(model: SpeechModel) -> &'static str {
     match model {
+        SpeechModel::Cohere2Q6 => "Full model, smaller download than Q8",
+        SpeechModel::Cohere2Q8 => "Full model, requires more memory",
         SpeechModel::Cohere2Nano => "Recommended main model · 14 languages, runs locally",
         SpeechModel::GigaAm => "Russian + English, runs locally",
         SpeechModel::Qwen3Asr => "Indonesian + English, runs locally",
         SpeechModel::WhisperUrdu => "Urdu (Pakistan), runs locally",
+        SpeechModel::WhisperBengali => "Bengali (Bangladesh), runs locally",
         SpeechModel::ParakeetUltra => "Romanian + 24 European languages, runs locally",
         SpeechModel::Moonshine => "Legacy English model (retired — Cohere 2 Nano recommended)",
     }
@@ -292,6 +295,111 @@ pub(super) fn speech_model_banner(s: &CompanionState, k: &Kit) -> Option<El> {
     Some(
         row()
             .key("speech-model-banner")
+            .w_full()
+            .px(24.0)
+            .pt(12.0)
+            .child(
+                row()
+                    .w_full()
+                    .px(14.0)
+                    .py(10.0)
+                    .radius(10.0)
+                    .fill(bg_surface())
+                    .border(1.0, border_strong())
+                    .child(content),
+            ),
+    )
+}
+
+pub(super) fn vision_model_update_banner(s: &CompanionState, k: &Kit) -> Option<El> {
+    if s.vision_update_dismissed && s.ultra_fast_installing.is_none() {
+        return None;
+    }
+    let needs_update = if s.deps.is_some() {
+        rustdive_providers::discover_dive_vision().needs_update
+    } else {
+        s.preview_vision_update
+    };
+    if !needs_update && s.ultra_fast_installing.is_none() {
+        return None;
+    }
+    let content = if let Some(p) = s.ultra_fast_installing {
+        row()
+            .w_full()
+            .items_center()
+            .justify_between()
+            .gap(12.0)
+            .child(
+                text(format!("Installing Dive-Vision 0.8B v2.5 · {p}%"))
+                    .font(inter_style(12.0, 500.0).lh(15.0))
+                    .color(text_primary()),
+            )
+            .child(
+                row()
+                    .w(160.0)
+                    .h(5.0)
+                    .radius(2.5)
+                    .fill(bg_hover())
+                    .child(el().w(1.6 * p as f32).h(5.0).radius(2.5).fill(text_primary())),
+            )
+    } else {
+        let dl_mb = crate::install::vision_download_mb();
+        row()
+            .w_full()
+            .items_center()
+            .justify_between()
+            .gap(12.0)
+            .child(
+                col()
+                    .grow(1.0)
+                    .shrink()
+                    .min_w(0.0)
+                    .gap(2.0)
+                    .child(
+                        text("New Dive-Vision 0.8B v2.5 model available")
+                            .font(inter_style(12.5, 600.0).lh(16.0))
+                            .color(text_primary()),
+                    )
+                    .child(
+                        text(
+                            s.ultra_fast_error.clone().unwrap_or_else(|| {
+                                format!(
+                                    "Major upgrade over v1: A100 unfrozen vision (90.7% ScreenSpot), Live Eyes & sharper 768-tok reading ({dl_mb} MB)."
+                                )
+                            }),
+                        )
+                        .font(inter_style(11.5, 400.0).lh(15.0))
+                        .color(if s.ultra_fast_error.is_some() { warning_color() } else { text_muted() })
+                        .truncate(),
+                    ),
+            )
+            .child(
+                row()
+                    .items_center()
+                    .gap(6.0)
+                    .child(
+                        Button::new("Later")
+                            .variant(ButtonVariant::GhostMuted)
+                            .control_size(ControlSize::Small)
+                            .on_press(|s: &mut CompanionState| s.vision_update_dismissed = true)
+                            .build(k)
+                            .key("banner-dismiss-vision"),
+                    )
+                    .child(
+                        Button::new(&format!("Update to v2.5 · {dl_mb} MB"))
+                            .variant(ButtonVariant::Contrast)
+                            .control_size(ControlSize::Small)
+                            .disabled(s.reflex_installing.is_some() || s.onejev_installing.is_some())
+                            .on_press(|s: &mut CompanionState| s.install_ultra_fast_packs(true))
+                            .build(k)
+                            .key("banner-update-vision"),
+                    ),
+            )
+    };
+
+    Some(
+        row()
+            .key("vision-update-banner")
             .w_full()
             .px(24.0)
             .pt(12.0)

@@ -5,6 +5,7 @@ use rustdive_uia::WindowInfo;
 #[derive(Clone, Debug)]
 pub(crate) struct Paused {
     pub input: SteerEvent,
+    pub queued: bool,
     pub prefix: String,
     pub actions: Vec<String>,
     pub last_result: String,
@@ -14,6 +15,34 @@ pub(crate) struct Paused {
     pub round: usize,
     /// Original timestamp when this goal was first created (never reset on re-pause, preventing zombie loops!).
     pub created_at: std::time::Instant,
+}
+
+/// Explicit follow-ups wait for successful completion. Never silently queue
+/// destructive instructions, corrections, or a revision of the active utterance.
+pub(crate) fn queued_goal(active: &SteerEvent, ev: &SteerEvent) -> Option<String> {
+    if !ev.is_final || !ev.text_changed || !ev.is_user_intent()
+        || (active.session == ev.session && active.utterance.is_some() && active.utterance == ev.utterance)
+    {
+        return None;
+    }
+    let raw = ev.text.trim();
+    let lower = raw.to_ascii_lowercase();
+    let prefix = ["after that ", "after that, ", "queue this ", "queue this: ", "when you're done, "]
+        .into_iter().find(|prefix| lower.starts_with(prefix))?;
+    let goal = raw[prefix.len()..].trim();
+    (!goal.is_empty() && !is_destructive_goal(goal)).then(|| goal.to_owned())
+}
+
+#[test]
+fn queues_only_independent_complete_follow_ups() {
+    let first = SteerEvent::voice_final("open docs", 2).in_session(2).in_utterance(1);
+    let next = SteerEvent::voice_final("After that, open Maps", 4).in_session(2).in_utterance(2);
+    assert_eq!(queued_goal(&first, &next).as_deref(), Some("open Maps"));
+    assert!(queued_goal(&next, &next).is_none());
+    assert!(queued_goal(&next, &first).is_none());
+    let mut partial = next;
+    partial.is_final = false;
+    assert!(queued_goal(&first, &partial).is_none());
 }
 
 /// True when `close_cmd` explicitly closes/quits an app or site that `old_goal` was working inside
