@@ -406,11 +406,12 @@ pub enum SpeechModel {
     Qwen3Asr,
     WhisperUrdu,
     WhisperBengali,
+    IndicFlexBengali,
     ParakeetUltra,
 }
 
 impl SpeechModel {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::Cohere2Nano,
         Self::Cohere2Q6,
         Self::Cohere2Q8,
@@ -419,10 +420,11 @@ impl SpeechModel {
         Self::Qwen3Asr,
         Self::WhisperUrdu,
         Self::WhisperBengali,
+        Self::IndicFlexBengali,
         Self::ParakeetUltra,
     ];
     /// Active speech models shown prominently in Voice settings (Cohere 2 Nano is the primary default).
-    pub const PRIMARY: [Self; 8] = [
+    pub const PRIMARY: [Self; 9] = [
         Self::Cohere2Nano,
         Self::Cohere2Q6,
         Self::Cohere2Q8,
@@ -430,6 +432,7 @@ impl SpeechModel {
         Self::Qwen3Asr,
         Self::WhisperUrdu,
         Self::WhisperBengali,
+        Self::IndicFlexBengali,
         Self::ParakeetUltra,
     ];
     /// Retired speech models kept accessible via the Legacy models dropdown for existing users.
@@ -443,6 +446,8 @@ impl SpeechModel {
         let name = path.rsplit(['\\', '/']).next().unwrap_or(path).to_ascii_lowercase();
         if name.eq_ignore_ascii_case(Self::WhisperUrdu.file_name()) {
             Self::WhisperUrdu
+        } else if name.eq_ignore_ascii_case(Self::IndicFlexBengali.file_name()) {
+            Self::IndicFlexBengali
         } else if name.eq_ignore_ascii_case(Self::WhisperBengali.file_name()) {
             Self::WhisperBengali
         } else if name.eq_ignore_ascii_case(Self::Cohere2Q6.file_name()) {
@@ -473,6 +478,7 @@ impl SpeechModel {
             Self::GigaAm => "GigaAM v4",
             Self::Qwen3Asr => "Qwen3-ASR",
             Self::WhisperUrdu => "Whisper Small",
+            Self::IndicFlexBengali => "Indic-Transcribe-Flex",
             Self::WhisperBengali => "Whisper Medium",
             Self::ParakeetUltra => "Parakeet Ultra",
         }
@@ -485,7 +491,7 @@ impl SpeechModel {
             Self::GigaAm => "Russian + English",
             Self::Qwen3Asr => "Indonesian + English",
             Self::WhisperUrdu => "Urdu",
-            Self::WhisperBengali => "Bengali",
+            Self::WhisperBengali | Self::IndicFlexBengali => "Bengali",
             Self::ParakeetUltra => "Romanian + 24 languages",
         }
     }
@@ -499,6 +505,7 @@ impl SpeechModel {
             Self::GigaAm => "GigaAM v4 (Russian + English)",
             Self::Qwen3Asr => "Qwen3-ASR (Indonesian + English)",
             Self::WhisperUrdu => "Whisper Small (Urdu)",
+            Self::IndicFlexBengali => "Indic-Transcribe-Flex Q8 (Bengali)",
             Self::WhisperBengali => "Whisper Medium (Bengali)",
             Self::ParakeetUltra => "Parakeet Ultra (Romanian + 24 languages)",
         }
@@ -513,6 +520,7 @@ impl SpeechModel {
             Self::GigaAm => "GigaAM (RU+EN)",
             Self::Qwen3Asr => "Qwen3 (ID+EN)",
             Self::WhisperUrdu => "Urdu (PK)",
+            Self::IndicFlexBengali => "Bengali (Indic Q8)",
             Self::WhisperBengali => "Bengali (BD)",
             Self::ParakeetUltra => "Parakeet (25 lang)",
         }
@@ -523,7 +531,7 @@ impl SpeechModel {
             Self::Cohere2Nano | Self::Qwen3Asr | Self::ParakeetUltra => "Q4_K_M",
             Self::WhisperUrdu | Self::WhisperBengali => "Q5_K_M",
             Self::Cohere2Q6 => "Q6_K",
-            Self::Cohere2Q8 | Self::Moonshine | Self::GigaAm => "Q8_0",
+            Self::Cohere2Q8 | Self::IndicFlexBengali | Self::Moonshine | Self::GigaAm => "Q8_0",
         }
     }
 
@@ -536,6 +544,7 @@ impl SpeechModel {
             Self::GigaAm => "gigaam-v4-e2e-rnnt-Q8_0.gguf",
             Self::Qwen3Asr => "Qwen3-ASR-0.6B-Q4_K_M.gguf",
             Self::WhisperUrdu => "whisper-small-Q5_K_M.gguf",
+            Self::IndicFlexBengali => "indic-transcribe-flex-Q8_0.gguf",
             Self::WhisperBengali => "bengali-whisper-medium-Q5_K_M.gguf",
             Self::ParakeetUltra => "parakeet-ultra-Q4_K_M.gguf",
         }
@@ -545,7 +554,7 @@ impl SpeechModel {
         match self {
             Self::Cohere2Nano => find_cohere_2_nano(),
             Self::Moonshine => find_moonshine_medium(),
-            Self::Cohere2Q6 | Self::Cohere2Q8 | Self::GigaAm | Self::Qwen3Asr | Self::WhisperUrdu | Self::WhisperBengali | Self::ParakeetUltra => {
+            Self::Cohere2Q6 | Self::Cohere2Q8 | Self::GigaAm | Self::Qwen3Asr | Self::WhisperUrdu | Self::WhisperBengali | Self::IndicFlexBengali | Self::ParakeetUltra => {
                 let base = crate::paths::local_data_root()?.join("RustDive-Computer");
                 ["models", "voice-0.6"]
                     .iter()
