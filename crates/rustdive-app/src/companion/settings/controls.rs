@@ -76,7 +76,33 @@ pub(super) fn control_settings(s: &CompanionState, k: &Kit, stack: bool) -> El {
                 "sw-hide-notch",
                 |s: &mut CompanionState| {
                     s.cfg_snapshot.hide_notch = !s.cfg_snapshot.hide_notch;
+                    s.cfg_snapshot.speech_only_notch = false;
                     s.commit_config(true);
+                },
+                k,
+            ))
+            .child(toggle_row(
+                "Show notch only during speech",
+                "Show while speaking or using hold-to-talk. Esc still stops a task.",
+                s.cfg_snapshot.speech_only_notch,
+                "sw-speech-notch",
+                |s: &mut CompanionState| {
+                    s.cfg_snapshot.speech_only_notch = !s.cfg_snapshot.speech_only_notch;
+                    s.cfg_snapshot.hide_notch = false;
+                    s.commit_config(true);
+                },
+                k,
+            ))
+            .child(toggle_row(
+                "Desktop reply bubbles",
+                "Show up to four recent replies outside the notch. Esc dismisses them. Full text stays in the timeline.",
+                s.cfg_snapshot.reply_bubbles,
+                "sw-reply-bubbles",
+                |s: &mut CompanionState| {
+                    s.cfg_snapshot.reply_bubbles = !s.cfg_snapshot.reply_bubbles;
+                    s.cfg_snapshot.answers_on_screen = false;
+                    s.commit_config(true);
+                    crate::notch::wake();
                 },
                 k,
             ))
@@ -98,6 +124,7 @@ pub(super) fn control_settings(s: &CompanionState, k: &Kit, stack: bool) -> El {
                 "sw-answers-on-screen",
                 |s: &mut CompanionState| {
                     s.cfg_snapshot.answers_on_screen = !s.cfg_snapshot.answers_on_screen;
+                    s.cfg_snapshot.reply_bubbles = false;
                     s.commit_config(true);
                     crate::notch::wake();
                 },

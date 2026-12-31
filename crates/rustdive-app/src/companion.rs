@@ -2110,7 +2110,11 @@ pub fn run_rune_companion(deps: Arc<AppDeps>) {
                 let mut voice_state = None;
                 #[cfg(target_os = "linux")]
                 let mut last_meter = (0u8, String::new(), false, false);
-                let mut notch_hidden = pulse_deps.config.read().hide_notch;
+                let notch_visibility = || {
+                    let cfg = pulse_deps.config.read();
+                    (cfg.hide_notch, cfg.speech_only_notch)
+                };
+                let mut notch_hidden = notch_visibility();
                 loop {
                     tokio::time::sleep(Duration::from_millis(120)).await;
                     if pulse_deps.quit_signal.load(Ordering::SeqCst) {
@@ -2132,9 +2136,12 @@ pub fn run_rune_companion(deps: Arc<AppDeps>) {
                     if voice_changed { crate::notch::wake(); }
                     voice_state = Some(next);
                     // Voice can change this setting. Without this, the next save here would undo it.
-                    let hidden = pulse_deps.config.read().hide_notch;
+                    let hidden = notch_visibility();
                     if std::mem::replace(&mut notch_hidden, hidden) != hidden {
-                        pulse_handle.update(move |s, _| s.cfg_snapshot.hide_notch = hidden);
+                        pulse_handle.update(move |s, _| {
+                            s.cfg_snapshot.hide_notch = hidden.0;
+                            s.cfg_snapshot.speech_only_notch = hidden.1;
+                        });
                     }
                     #[cfg(target_os = "linux")]
                     let needs_pulse = {

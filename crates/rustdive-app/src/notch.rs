@@ -270,6 +270,7 @@ struct NotchWindowState {
     /// When the reply last written on the screen was published.
     #[cfg(unix)]
     caption: Option<Instant>,
+    bubble: Option<Instant>,
     /// How much of an unfinished answer has been sent to the screen.
     #[cfg(unix)]
     drafted: usize,
@@ -331,6 +332,7 @@ pub fn spawn_dynamic_notch(shared: Arc<NotchShared>) -> Result<()> {
         text_session: rustdive_voice::next_session(),
         #[cfg(unix)]
         caption: None,
+        bubble: None,
         #[cfg(unix)]
         drafted: 0,
     });
@@ -426,7 +428,8 @@ fn is_effective_compact(st: &NotchWindowState, running: bool, listening: bool, o
 /// The agent's status as the notch shows it. A reply written on the screen doesn't hold the notch open.
 fn live_status(st: &NotchWindowState) -> LiveStatus {
     let mut live = st.shared.harness.status();
-    if st.shared.config.read().shows_answers_on_screen() {
+    let cfg = st.shared.config.read();
+    if cfg.shows_answers_on_screen() || cfg.reply_bubbles {
         live.output_updated_at = None;
     }
     live
@@ -923,6 +926,17 @@ fn tick_notch_animation(hwnd: Window) {
         let voice = st.shared.voice.ui_state();
         #[cfg(unix)]
         update_caption(st);
+        if st.shared.config.read().reply_bubbles {
+            let status = st.shared.harness.status();
+            if let Some(at) = status.output_updated_at {
+                if st.bubble != Some(at) && !status.output_quiet {
+                    st.bubble = Some(at);
+                    rustdive_cursor::bubbles::show(&status.output_text);
+                }
+            }
+        } else if st.bubble.take().is_some() {
+            rustdive_cursor::bubbles::clear();
+        }
         let live = live_status(st);
         if live.running
             && !rustdive_cursor::is_synthetic_escape_active()
@@ -1058,14 +1072,22 @@ fn flash_strength(since_start: f32, since_last: f32) -> f32 {
     t * t * (3. - 2. * t)
 }
 
+fn notch_hidden(st: &NotchWindowState) -> bool {
+    let cfg = st.shared.config.read();
+    cfg.hide_notch || (cfg.speech_only_notch && !(st.shared.voice.is_listening()
+        && (cfg.hotkeys.hold_to_talk || st.shared.voice.ui_state().last_voice_frame
+            .is_some_and(|t| t.elapsed() < std::time::Duration::from_millis(900)))))
+}
+
 fn render_and_present(hwnd: Window) {
     let mut guard = state_slot().lock();
     let Some(st) = guard.as_mut() else { return };
     // Presenting would show the window again. The animation tick still runs while hidden,
     // because it is also what watches for Esc during a task.
-    let (hidden, floating, bottom) = {
+    let hidden = notch_hidden(st);
+    let (floating, bottom) = {
         let cfg = st.shared.config.read();
-        (cfg.hide_notch, cfg.floating_notch || cfg.bottom_notch, cfg.bottom_notch)
+        (cfg.floating_notch || cfg.bottom_notch, cfg.bottom_notch)
     };
     if hidden {
         st.press_origin = None;
