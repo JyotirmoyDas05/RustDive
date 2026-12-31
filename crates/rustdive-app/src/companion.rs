@@ -619,7 +619,7 @@ impl CompanionState {
                     usage_limits: None,
                     executable_path: Some(r"C:\Users\alish\AppData\Local\agy\bin\agy.EXE".into()),
                     protocol: "acp-stdio (warm)".into(),
-                    login_command: "agy acp --login".into(),
+                    login_command: "agy login".into(),
                     supports_effort: true,
                     effort_levels: vec!["low".into(), "medium".into(), "high".into(), "xhigh".into()],
                     supports_vision: true,
@@ -893,7 +893,9 @@ impl CompanionState {
         self.logging_out = logout;
         self.discovery_version += 1;
         self.discovering_providers = false;
-        self.connection_note = if kind == ProviderKind::Pi {
+        self.connection_note = if kind == ProviderKind::OpenCode && !logout {
+            Some("Choose a provider in the OpenCode terminal. For local models, skip sign-in, configure OpenCode and refresh models here.".into())
+        } else if kind == ProviderKind::Pi {
             Some("Use /login or /logout in Pi, then close the terminal.".into())
         } else { None };
         let id = self.cfg_snapshot.account_id(&kind);

@@ -260,7 +260,12 @@ impl ToolExecutor {
     /// sends, publishes, buys or deletes, or a note that the control has none.
     pub fn approval_label(&self, tool: &str, args: &Value, last_snap: Option<&UiSnapshot>) -> Option<String> {
         let number = args.get("number").and_then(|v| v.as_u64()).and_then(|n| self.numbers.resolve(n as usize));
-        crate::consent::approval_label(tool, args, last_snap, number.as_ref().map(|(_, badge)| badge))
+        crate::consent::approval_label(tool, args, last_snap, number.as_ref().map(|(_, badge)| badge)).or_else(|| {
+            // Fuzzy app search can also resolve a shell.
+            let app = args["app"].as_str().filter(|_| tool == "open_app")?;
+            let target = self.apps.launch_targets(app).into_iter().find(|t| crate::consent::is_shell_or_script_app(t))?;
+            Some(format!("launch '{target}'"))
+        })
     }
 
     pub async fn execute(
@@ -317,6 +322,7 @@ impl ToolExecutor {
         let mut image_meta: Option<ExecutedImageMeta> = None;
         #[cfg(target_os = "linux")]
         let mut opened_fallback = false;
+        let mut confirmed_site = None;
         let mut need_dom_refresh = false;
         let mut settle_ms: u64 = 24;
         let mut refresh_budget = 0;
@@ -428,7 +434,7 @@ impl ToolExecutor {
                 let prev_title = last_snap.map(|s| s.window.title.clone()).unwrap_or_default();
                 let reused_tab = if !incognito {
                     if let Some(site_key) = reusable_tab_query_for_url(url, args) {
-                        self.try_activate_existing_tab(&site_key, Some(url)).await
+                        self.try_activate_existing_tab(&site_key, Some(url), cancel_hub.as_ref()).await
                     } else {
                         None
                     }
@@ -436,6 +442,7 @@ impl ToolExecutor {
                     None
                 };
 
+                check_cancel()?;
                 if let Some((win, tab)) = reused_tab {
                     summary = format!("Switched to {}", short_label(&tab.title, 22));
                     output = format!(
@@ -491,11 +498,10 @@ impl ToolExecutor {
                     return Err(anyhow!("switch_tab requires 'target' (or 'query')"));
                 }
                 let target_low = raw_target.to_ascii_lowercase();
-                if is_self_target_query(&target_low) {
-                    return Err(anyhow!(
-                        "Never switch to RustDive's own window; target the user's browser tab or app instead"
-                    ));
-                }
+                let is_generic_browser = matches!(
+                    target_low.as_str(),
+                    "browser" | "my browser" | "the browser" | "web browser"
+                );
                 let fallback_url = args
                     .get("fallback_url")
                     .or_else(|| args.get("url"))
@@ -509,10 +515,33 @@ impl ToolExecutor {
                     .map(str::trim)
                     .filter(|s| !s.is_empty());
 
-                // 1. First check ALL open browser windows for an already-open matching tab!
-                if let Some((win, tab)) = self
-                    .try_activate_existing_tab(raw_target, fallback_url)
-                    .await
+                // OPEN labels can identify a window without enumerating browser tabs.
+                let labeled = if target_low.ends_with(')') && target_low.contains(" (") {
+                    let wins = self.uia.list_windows().await.unwrap_or_default();
+                    unique_open_label(&wins, &target_low)
+                } else {
+                    None
+                };
+                // Profile pages often omit the site name from the tab title. Confirm the
+                // document again before preserving a deep page instead of opening the root.
+                if let (Some(prev), Some(root)) = (last_snap, fallback_url)
+                    && matches_active_site(prev, &target_low, root)
+                    && foreground_window_rect().is_some_and(|w| w.0 == prev.window.hwnd)
+                {
+                    uia_full_snapshots += 1;
+                    confirmed_site = self.uia.snapshot_foreground(90).await.ok().filter(|s| {
+                        s.window.hwnd == prev.window.hwnd && matches_active_site(s, &target_low, root)
+                            && foreground_window_rect().is_some_and(|w| w.0 == s.window.hwnd)
+                    });
+                }
+                if let Some(site) = &confirmed_site {
+                    summary = format!("Already on {}", short_label(raw_target, 22));
+                    output = format!("Already on requested site in {}. Use the current page.", site.window.title);
+                    need_dom_refresh = true;
+                } else if labeled.is_none() && !is_generic_browser
+                    && let Some((win, tab)) = self
+                        .try_activate_existing_tab(raw_target, fallback_url, cancel_hub.as_ref())
+                        .await
                 {
                     summary = format!("Switched to {}", short_label(&tab.title, 22));
                     output = format!(
@@ -522,11 +551,20 @@ impl ToolExecutor {
                     need_dom_refresh = true;
                     settle_ms = 65;
                 } else {
-                    // 2. Check open non-self desktop windows (e.g. Paint, Blender, File Explorer, T3 Code)
-                    let wins = self.uia.list_windows().await.unwrap_or_default();
-                    let matched_win = wins.iter().find(|w| {
-                        !rustdive_uia::is_self_window(w) && window_matches_query(w, &target_low)
-                    });
+                    // 2. Check open non-self desktop windows (e.g. Dia/Chrome for "browser",
+                    //    Paint, Blender, File Explorer, T3 Code — including projects named RustDive!).
+                    let wins = match labeled {
+                        Some(win) => vec![win],
+                        None => self.uia.list_windows().await.unwrap_or_default(),
+                    };
+                    let matched_win = if is_generic_browser {
+                        best_browser_window(wins.clone())
+                    } else {
+                        wins.iter()
+                            .find(|w| !rustdive_uia::is_self_window(w) && window_matches_query(w, &target_low))
+                            .cloned()
+                    };
+                    check_cancel()?;
                     if let Some(win) = matched_win {
                         manage_window_hwnd(win.hwnd, WindowAction::Focus)?;
                         self.memory
@@ -535,6 +573,10 @@ impl ToolExecutor {
                         output = format!("Focused already-open window \"{}\"", win.title);
                         need_dom_refresh = true;
                         settle_ms = 45;
+                    } else if is_self_target_query(&target_low) {
+                        return Err(anyhow!(
+                            "Never switch to RustDive's own window; target the user's browser tab or app instead"
+                        ));
                     } else if let Some(url) = fallback_url {
                         #[cfg(target_os = "linux")]
                         { opened_fallback = true; }
@@ -838,11 +880,6 @@ impl ToolExecutor {
                     action_str.to_ascii_lowercase().as_str(),
                     "minimize" | "close"
                 );
-                if is_self_target_query(&title_q) && !is_minimize_or_close {
-                    return Err(anyhow!(
-                        "Cannot focus/open RustDive's own window — focus the user's browser or target app instead"
-                    ));
-                }
                 let is_generic_browser = matches!(
                     title_q.as_str(),
                     "browser" | "my browser" | "the browser" | "web browser"
@@ -860,10 +897,18 @@ impl ToolExecutor {
                 } else if is_generic_browser {
                     best_browser_window(wins)
                 } else {
+                    // Always search real non-self windows first (e.g. T3 Code / VS Code / GitHub
+                    // tabs whose title contains "RustDive-Computer") before rejecting self queries!
                     wins.into_iter().find(|w| {
                         !rustdive_uia::is_self_window(w) && window_matches_query(w, &title_q)
                     })
                 };
+
+                if target_opt.is_none() && is_self_target_query(&title_q) && !is_minimize_or_close {
+                    return Err(anyhow!(
+                        "Cannot focus/open RustDive's own window — focus the user's browser or target app instead"
+                    ));
+                }
 
                 if target_opt.is_none() && is_generic_browser && action_str.eq_ignore_ascii_case("focus") {
                     summary = "Opening default browser".into();
@@ -1996,6 +2041,7 @@ impl ToolExecutor {
                     .unwrap_or("")
                     .trim()
                     .to_ascii_lowercase();
+                let crop_bool = args.get("crop").and_then(|v| v.as_bool()).unwrap_or(false);
                 let target_window = args
                     .get("window")
                     .and_then(|v| v.as_str())
@@ -2006,24 +2052,22 @@ impl ToolExecutor {
                 let mut focused_snap: Option<UiSnapshot> = None;
                 if let Some(win_q) = target_window {
                     let q_low = win_q.to_ascii_lowercase();
-                    if !is_self_target_query(&q_low) {
-                        let mut switched = false;
-                        if let Ok(wins) = self.uia.list_windows().await {
-                            if let Some(w) = wins.into_iter().find(|w| {
-                                !rustdive_uia::is_self_window(w)
-                                    && (w.title.to_ascii_lowercase().contains(&q_low)
-                                        || w.process_name.to_ascii_lowercase().contains(&q_low))
-                            }) {
-                                let _ = manage_window_hwnd(w.hwnd, WindowAction::Focus);
-                                switched = true;
-                            }
+                    let mut switched = false;
+                    if let Ok(wins) = self.uia.list_windows().await {
+                        if let Some(w) = wins.into_iter().find(|w| {
+                            !rustdive_uia::is_self_window(w) && window_matches_query(w, &q_low)
+                        }) {
+                            check_cancel()?;
+                            let _ = manage_window_hwnd(w.hwnd, WindowAction::Focus);
+                            switched = true;
                         }
-                        if !switched {
-                            let _ = self.try_activate_existing_tab(win_q, None).await;
-                        }
-                        tokio::time::sleep(Duration::from_millis(160)).await;
-                        focused_snap = self.uia.snapshot_foreground(50).await.ok();
                     }
+                    if !switched && !is_self_target_query(&q_low) {
+                        let _ = self.try_activate_existing_tab(win_q, None, cancel_hub.as_ref()).await;
+                    }
+                    check_cancel()?;
+                    tokio::time::sleep(Duration::from_millis(160)).await;
+                    focused_snap = self.uia.snapshot_foreground(50).await.ok();
                 }
                 let active_snap = focused_snap.as_ref().or(last_snap);
                 if let Some(snap) = active_snap {
@@ -2044,7 +2088,7 @@ impl ToolExecutor {
                 }
                 let scope = if let Some(reg) = parse_region_scope(args, active_snap) {
                     reg
-                } else if matches!(crop_mode.as_str(), "canvas" | "content" | "viewport") {
+                } else if crop_bool || matches!(crop_mode.as_str(), "canvas" | "content" | "viewport") {
                     smart_content_crop_scope(active_snap).unwrap_or(ScreenshotScope::Window)
                 } else {
                     ScreenshotScope::Window
@@ -2688,7 +2732,9 @@ impl ToolExecutor {
 
         let obs_t0 = Instant::now();
         let had_dom_watch_spec = dom_watch_spec.is_some();
-        let new_snapshot = if let Some(spec) = dom_watch_spec.filter(|_| observe_after) {
+        let new_snapshot = if confirmed_site.is_some() {
+            confirmed_site
+        } else if let Some(spec) = dom_watch_spec.filter(|_| observe_after) {
             // Code-level parsed-DOM element-change trigger: polls UIA DOM in pure Rust with
             // zero LLM turns and triggers the EXACT millisecond the target element appears,
             // disappears, or changes from its baseline value (instantly cancellable via Stop!).
@@ -2954,6 +3000,14 @@ impl ToolExecutor {
             .as_ref()
             .zip(last_snap)
             .is_some_and(|(new, old)| new.diff_from(old).is_some());
+        if tool == "inspect" && observe_after {
+            let snap = new_snapshot.as_ref().ok_or_else(|| anyhow!(
+                "Foreground UIA inspection failed. Previous element IDs may be stale."
+            ))?;
+            output = format!("{} ({} nodes). Use the current DOM below.",
+                if dom_changed { "Updated foreground UIA" } else { "No UIA change detected" },
+                snap.nodes.len());
+        }
         let is_raw_xy_click = tool == "click"
             && args.get("id").is_none()
             && args.get("name").is_none()
@@ -3032,7 +3086,10 @@ impl ToolExecutor {
         &self,
         query: &str,
         url_hint: Option<&str>,
+        hub: Option<&SteeringHub>,
     ) -> Option<(WindowInfo, BrowserTab)> {
+        let cancelled = || hub.is_some_and(|h| h.is_cancelled());
+        if cancelled() { return None; }
         let (direct_candidates, memory_candidates) =
             self.build_tab_search_candidates(query, url_hint);
         if direct_candidates.is_empty() && memory_candidates.is_empty() {
@@ -3046,6 +3103,7 @@ impl ToolExecutor {
         let mut all_tabs: Vec<(WindowInfo, BrowserTab)> = Vec::new();
         let mut fallback_title_win: Option<(usize, WindowInfo)> = None;
         for win in wins {
+            if cancelled() { return None; }
             // Also check the browser's live window title directly so even if an occluded/minimized
             // WinUI browser returns 0 tabs from `list_browser_tabs`, an active matching tab STILL matches!
             let wscore = rustdive_uia::score_browser_tab_match(&win.title, &direct_candidates);
@@ -3134,12 +3192,14 @@ impl ToolExecutor {
         }
 
         let (_, win, tab) = best?;
+        if cancelled() { return None; }
         let was_minimized = win.is_minimized;
         let _ = manage_window_hwnd(win.hwnd, WindowAction::Focus);
         if was_minimized {
             tokio::time::sleep(Duration::from_millis(80)).await;
         }
         if !tab.is_selected {
+            if cancelled() { return None; }
             let _ = self
                 .uia
                 .activate_browser_tab(win.hwnd, vec![tab.title.clone()])
@@ -3395,6 +3455,38 @@ fn reusable_tab_query_for_url(url: &str, args: &Value) -> Option<String> {
     site_key_from_url(trimmed)
 }
 
+fn matches_active_site(s: &UiSnapshot, query: &str, root: &str) -> bool {
+    rustdive_uia::is_browser_process(&s.window.process_name)
+        && s.nodes.iter().find(|n| n.role == "doc").and_then(|n| n.value.as_deref())
+            .is_some_and(|page| matches_site_root(page, query, root))
+}
+
+fn matches_site_root(page: &str, query: &str, root: &str) -> bool {
+    let Some(host) = root.strip_prefix("https://") else { return false };
+    let host = host.strip_suffix('/').unwrap_or(host);
+    if !host.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'-')) {
+        return false;
+    }
+    let Some(page) = page.strip_prefix("https://") else { return false };
+    let active = page.split(['/', '?', '#']).next().unwrap_or_default();
+    let brand = host.strip_prefix("www.").unwrap_or(host);
+    let Some((name, suffix)) = brand.split_once('.') else { return false };
+    let q = query.split_whitespace().collect::<String>();
+    !name.is_empty() && !suffix.is_empty() && active.eq_ignore_ascii_case(host)
+        && (q.eq_ignore_ascii_case(brand) || (!suffix.contains('.') && q.eq_ignore_ascii_case(name)))
+}
+
+#[test]
+fn preserve_active_profile_only_for_matching_site_root() {
+    let page = "https://huggingface.co/alisharjeell";
+    let root = "https://huggingface.co";
+    assert!(matches_site_root(page, "hugging face", root));
+    assert!(!matches_site_root(page, "collections", root));
+    assert!(!matches_site_root(page, "hugging face", "https://huggingface.co/new"));
+    assert!(!matches_site_root("https://huggingface.co.example/", "hugging face", root));
+    assert!(!matches_site_root("https://huggingface.co@other.example/", "hugging face", root));
+}
+
 fn site_key_from_url(url: &str) -> Option<String> {
     let after_scheme = url.trim().split_once("://").map_or(url.trim(), |(_, r)| r);
     let host = after_scheme
@@ -3506,11 +3598,17 @@ fn best_browser_window(windows: Vec<WindowInfo>) -> Option<WindowInfo> {
         i64::from(w.rect.width()) * i64::from(w.rect.height())))
 }
 
-/// Matches a window query against a live `WindowInfo`, handling both plain titles/process names
-/// AND the `"Title (process)"` format printed in the compact DOM's `OPEN:` list
-/// (e.g. `"Untitled - Paint (mspaint)"`, `"Remote Desktop Connection (mstsc)"`).
+/// Matches a window query against a live `WindowInfo`, handling plain titles/process names,
+/// truncated `…` / `...` prefixes copied from compact DOM `WIN:`/`OPEN:` headers, AND nested
+/// `"Title… (T3 Code (Beta))"` process suffixes.
 fn window_matches_query(w: &WindowInfo, query_low: &str) -> bool {
-    let q = query_low.trim();
+    fn strip_ellipsis(s: &str) -> &str {
+        s.trim()
+            .trim_end_matches('…')
+            .trim_end_matches("...")
+            .trim()
+    }
+    let q = strip_ellipsis(query_low);
     if q.is_empty() {
         return false;
     }
@@ -3526,9 +3624,26 @@ fn window_matches_query(w: &WindowInfo, query_low: &str) -> bool {
             return true;
         }
     }
-    if let Some(open) = q.rfind('(') {
-        if q.ends_with(')') {
-            let base = q[..open].trim();
+    // Parse a balanced trailing "(process)" group so nested parens like
+    // "RustDive-Computer / Build BUAD… (T3 Code (Beta))" extract paren="t3 code (beta)"!
+    if q.ends_with(')') {
+        let mut depth = 0usize;
+        let mut open_idx = None;
+        for (idx, ch) in q.char_indices().rev() {
+            match ch {
+                ')' => depth += 1,
+                '(' => {
+                    depth = depth.saturating_sub(1);
+                    if depth == 0 {
+                        open_idx = Some(idx);
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        if let Some(open) = open_idx {
+            let base = strip_ellipsis(&q[..open]);
             let paren = q[open + 1..q.len() - 1].trim().trim_end_matches(".exe");
             let base_ok = !base.is_empty() && (title.contains(base) || proc.contains(base));
             let paren_ok = paren.is_empty() || proc.contains(paren) || proc_stem == paren;
@@ -3541,6 +3656,33 @@ fn window_matches_query(w: &WindowInfo, query_low: &str) -> bool {
         }
     }
     false
+}
+
+fn unique_open_label(wins: &[WindowInfo], query_low: &str) -> Option<WindowInfo> {
+    let mut matches = wins.iter().filter(|w| {
+        let proc = w.process_name.to_ascii_lowercase();
+        let suffix = format!(" ({})", proc.trim_end_matches(".exe"));
+        !rustdive_uia::is_self_window(w)
+            && query_low.strip_suffix(&suffix).is_some_and(|title| {
+                let prefix = title.trim_end_matches('…').trim_end_matches("...").trim();
+                !prefix.is_empty() && w.title.to_ascii_lowercase().starts_with(prefix)
+                    && (prefix.len() != title.len() || prefix.len() == w.title.len())
+            })
+    });
+    let win = matches.next()?;
+    matches.next().is_none().then(|| win.clone())
+}
+
+#[test]
+fn literal_open_label_skips_tab_search_only_for_unique_windows() {
+    let dia = WindowInfo {
+        hwnd: 9, title: "Main: alisharjeell (Ali Sharjeel)".into(),
+        process_name: "Dia.exe".into(), ..Default::default()
+    };
+    let label = "main: alisharjeell (ali sharj… (dia)";
+    assert_eq!(unique_open_label(&[dia.clone()], label).unwrap().hwnd, 9);
+    assert!(unique_open_label(&[dia.clone()], "main: ali (dia)").is_none());
+    assert!(unique_open_label(&[dia.clone(), dia], label).is_none());
 }
 
 fn is_chromium_or_browser(process_name: &str) -> bool {
@@ -3944,6 +4086,19 @@ fn smart_content_crop_scope(snap: Option<&UiSnapshot>) -> Option<ScreenshotScope
     None
 }
 
+fn parse_region_obj(obj: &serde_json::Map<String, Value>) -> Option<ScreenshotScope> {
+    let x = obj.get("x").or_else(|| obj.get("left")).and_then(|v| v.as_i64())? as i32;
+    let y = obj.get("y").or_else(|| obj.get("top")).and_then(|v| v.as_i64())? as i32;
+    let w = obj.get("width").or_else(|| obj.get("w")).and_then(|v| v.as_i64())? as i32;
+    let h = obj.get("height").or_else(|| obj.get("h")).and_then(|v| v.as_i64())? as i32;
+    (w > 4 && h > 4).then_some(ScreenshotScope::Region {
+        left: x,
+        top: y,
+        width: w,
+        height: h,
+    })
+}
+
 fn parse_region_scope(args: &Value, last_snap: Option<&UiSnapshot>) -> Option<ScreenshotScope> {
     if let Some(arr) = args.get("region").and_then(|v| v.as_array()) {
         if arr.len() >= 4 {
@@ -3961,19 +4116,19 @@ fn parse_region_scope(args: &Value, last_snap: Option<&UiSnapshot>) -> Option<Sc
             }
         }
     }
-    if let (Some(x), Some(y), Some(w), Some(h)) = (
-        args.get("x").and_then(|v| v.as_i64()),
-        args.get("y").and_then(|v| v.as_i64()),
-        args.get("width").or_else(|| args.get("w")).and_then(|v| v.as_i64()),
-        args.get("height").or_else(|| args.get("h")).and_then(|v| v.as_i64()),
-    ) {
-        if w > 4 && h > 4 {
-            return Some(ScreenshotScope::Region {
-                left: x as i32,
-                top: y as i32,
-                width: w as i32,
-                height: h as i32,
-            });
+    if let Some(obj) = args.get("region").and_then(|v| v.as_object()) {
+        if let Some(scope) = parse_region_obj(obj) {
+            return Some(scope);
+        }
+    }
+    if let Some(obj) = args.get("crop").and_then(|v| v.as_object()) {
+        if let Some(scope) = parse_region_obj(obj) {
+            return Some(scope);
+        }
+    }
+    if let Some(obj) = args.as_object() {
+        if let Some(scope) = parse_region_obj(obj) {
+            return Some(scope);
         }
     }
     let id = args.get("id").and_then(|v| v.as_str());
@@ -5579,4 +5734,44 @@ fn append_type_text_preserves_focused_caret_and_moves_to_end_when_refocusing() {
     assert!(!should_move_caret_to_end(true, false, Some("Existing draft")));
     assert!(!should_move_caret_to_end(false, false, Some("   ")));
     assert!(!should_move_caret_to_end(false, false, None));
+}
+
+#[test]
+fn window_matches_truncated_ellipsis_nested_parens_and_snippet_crop_object() {
+    let t3 = WindowInfo {
+        hwnd: 101,
+        title: "RustDive-Computer / Build RustDive-Computer: Pure-Rust Windows Computer-Use Agent".into(),
+        process_name: "T3 Code (Beta).exe".into(),
+        ..Default::default()
+    };
+    assert!(window_matches_query(
+        &t3,
+        "rustdive-computer / build buad… (t3 code (beta))"
+    ));
+    assert!(window_matches_query(
+        &t3,
+        "rustdive-computer / build rustdive-computer: pure-rust windows computer…"
+    ));
+
+    let dia = WindowInfo {
+        hwnd: 102,
+        title: "Main: Untitled document - Google Docs".into(),
+        process_name: "Dia.exe".into(),
+        ..Default::default()
+    };
+    assert!(window_matches_query(&dia, "main: untitled document - goo… (dia)"));
+
+    let crop_args = serde_json::json!({
+        "window": "Main: Video comments - YouTube Studio",
+        "crop": { "x": 500, "y": -1500, "width": 700, "height": 800 }
+    });
+    assert!(matches!(
+        parse_region_scope(&crop_args, None),
+        Some(ScreenshotScope::Region {
+            left: 500,
+            top: -1500,
+            width: 700,
+            height: 800
+        })
+    ));
 }
