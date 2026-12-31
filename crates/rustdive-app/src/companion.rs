@@ -2799,13 +2799,13 @@ mod tests {
         // Primary buttons show exact model names + bracketed languages; Moonshine is retired from primary chips.
         for model in SpeechModel::PRIMARY {
             assert!(
-                rt.find(&format!("speech-{}", model.languages())).is_some(),
+                rt.find(&format!("speech-{}", model.file_name())).is_some(),
                 "missing primary chip for {}",
                 model.display_name()
             );
         }
         assert!(
-            rt.find(&format!("speech-{}", SpeechModel::Moonshine.languages())).is_none(),
+            rt.find(&format!("speech-{}", SpeechModel::Moonshine.file_name())).is_none(),
             "Moonshine must be retired out of primary chips into Legacy models dropdown"
         );
         // Selecting Moonshine via the Legacy models dropdown still works cleanly.
@@ -2815,7 +2815,7 @@ mod tests {
         rt.frame(0.1);
         assert_eq!(rt.state.speech_model, SpeechModel::Moonshine);
         // Clicking Cohere switches right back to main.
-        rt.click(&format!("speech-{}", SpeechModel::Cohere2Nano.languages()));
+        rt.click(&format!("speech-{}", SpeechModel::Cohere2Nano.file_name()));
         assert_eq!(rt.state.speech_model, SpeechModel::Cohere2Nano);
     }
 

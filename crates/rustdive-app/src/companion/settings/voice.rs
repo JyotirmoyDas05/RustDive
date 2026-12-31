@@ -80,9 +80,9 @@ pub(super) fn voice_settings(s: &CompanionState, k: &Kit, stack: bool, overlays:
     })
     .build(k, overlays);
     let voice_card = section_card("Speech recognition", col().w_full().gap(12.)
-            .child(field_label("Cohere Transcribe 2 Nano is the main model. Speech is transcribed locally on this computer."))
-            .child(super::super::welcome::speech_options(s, k, "seg-speech-model", stack))
             .child(legacy_speech)
+            .child(super::super::welcome::speech_options(s, k, "seg-speech-model", stack))
+            .child(field_label("Cohere Transcribe 2 Nano is the main model. Speech is transcribed locally on this computer."))
             .children((s.speech_model == SpeechModel::ParakeetUltra).then(|| {
                 toggle_row(
                     "Romanian speech (Română)",

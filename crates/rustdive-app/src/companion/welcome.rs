@@ -30,7 +30,7 @@ pub(super) fn speech_options(s: &CompanionState, k: &Kit, id: &'static str, comp
         choices = choices.child(Button::new(speech_label(model)).help(speech_help(model))
             .control_size(ControlSize::Regular).variant(skin)
             .on_press(move |s: &mut CompanionState| s.choose_speech_model(model))
-            .build(k).key(format!("speech-{}", model.languages())));
+            .build(k).key(format!("speech-{}", model.file_name())));
     }
     choices
 }

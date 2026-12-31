@@ -3625,7 +3625,7 @@ fn window_matches_query(w: &WindowInfo, query_low: &str) -> bool {
         }
     }
     // Parse a balanced trailing "(process)" group so nested parens like
-    // "RustDive-Computer / Build BUAD… (T3 Code (Beta))" extract paren="t3 code (beta)"!
+    // "RustDive-Computer / Build RustD… (T3 Code (Beta))" extract paren="t3 code (beta)"!
     if q.ends_with(')') {
         let mut depth = 0usize;
         let mut open_idx = None;
@@ -5746,7 +5746,7 @@ fn window_matches_truncated_ellipsis_nested_parens_and_snippet_crop_object() {
     };
     assert!(window_matches_query(
         &t3,
-        "rustdive-computer / build buad… (t3 code (beta))"
+        "rustdive-computer / build rustd… (t3 code (beta))"
     ));
     assert!(window_matches_query(
         &t3,
