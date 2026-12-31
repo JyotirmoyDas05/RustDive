@@ -431,6 +431,7 @@ fn run_gui(rt: tokio::runtime::Runtime, start_in_background: bool) -> Result<()>
         rustdive_cursor::screenshot::request_screen_recording();
     }
     let cfg = Arc::new(RwLock::new(AppConfig::load()));
+    rustdive_cursor::set_demo_mode(cfg.read().demo_mode);
     let pointer_config = Arc::clone(&cfg);
     let hub = SteeringHub::new().with_point_reader(move |text| {
         if !rustdive_core::steer::pointing_question(text) || !pointer_config.try_read()?.pointer_context {
@@ -824,6 +825,7 @@ async fn run_cli_task(
     let traces = TraceStore::new();
     let uia = UiaEngine::start()?;
     let apps = AppCatalog::new_indexed();
+    rustdive_cursor::set_demo_mode(cfg.demo_mode);
     let cursor = if cfg.animate_cursor {
         CursorAnimator::start(hub.clone(), cfg.human_override_enabled).ok()
     } else {
@@ -1128,6 +1130,7 @@ async fn run_test_suite(
     let traces = TraceStore::new();
     let uia = UiaEngine::start()?;
     let apps = AppCatalog::new_indexed();
+    rustdive_cursor::set_demo_mode(cfg.demo_mode);
     let cursor = CursorAnimator::start(hub.clone(), false).ok();
     let providers = ProviderEngine::new();
     let executor = ToolExecutor::new(uia, cursor, apps);

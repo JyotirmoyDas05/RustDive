@@ -724,6 +724,9 @@ pub struct AppConfig {
     /// Keep the notch off screen. Shortcuts, the tray icon and Esc keep working.
     #[serde(default)]
     pub hide_notch: bool,
+    /// Show notch and overlays in screen recordings (Windows WDA_NONE).
+    #[serde(default)]
+    pub demo_mode: bool,
     /// Resolve pointing questions against the window under the physical cursor.
     #[serde(default = "default_true")]
     pub pointer_context: bool,
@@ -794,6 +797,7 @@ impl Default for AppConfig {
             floating_notch: false,
             bottom_notch: false,
             hide_notch: false,
+            demo_mode: false,
             pointer_context: true,
             answers_on_screen: false,
             close_to_tray: true,
@@ -1302,6 +1306,7 @@ mod tests {
         assert!(fields.remove("bottom_notch").is_some());
         assert!(fields.remove("floating_notch").is_some());
         assert!(fields.remove("hide_notch").is_some());
+        assert!(fields.remove("demo_mode").is_some());
         assert!(fields.remove("answers_on_screen").is_some());
         assert!(fields.remove("close_to_tray").is_some());
         assert!(fields.remove("launch_at_startup").is_some());
@@ -1309,6 +1314,7 @@ mod tests {
         assert!(!cfg.floating_notch);
         assert!(!cfg.bottom_notch);
         assert!(!cfg.hide_notch);
+        assert!(!cfg.demo_mode);
         assert!(!cfg.answers_on_screen);
         assert!(cfg.close_to_tray);
         assert!(!cfg.launch_at_startup);
@@ -1317,11 +1323,13 @@ mod tests {
         cfg.bottom_notch = true;
         cfg.floating_notch = true;
         cfg.hide_notch = true;
+        cfg.demo_mode = true;
         cfg.close_to_tray = false;
         let cfg: AppConfig = serde_json::from_str(&serde_json::to_string(&cfg).unwrap()).unwrap();
         assert!(cfg.floating_notch);
         assert!(cfg.bottom_notch);
         assert!(cfg.hide_notch);
+        assert!(cfg.demo_mode);
         assert!(!cfg.close_to_tray, "the two settings are independent");
     }
 

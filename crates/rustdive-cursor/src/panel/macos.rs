@@ -145,6 +145,8 @@ impl Panel {
 
     pub fn raise(&self) {}
 
+    pub fn sync_capture_affinity(&self) {}
+
     pub fn set_visible(&self, visible: bool) {
         self.with(move |panel| if visible { panel.orderFrontRegardless() } else { panel.orderOut(None) });
     }
@@ -189,6 +191,8 @@ pub fn escape_down() -> bool {
 }
 
 pub(crate) fn pump_messages() {}
+
+pub fn set_demo_mode(_enabled: bool) {}
 
 #[cfg(test)]
 mod tests {

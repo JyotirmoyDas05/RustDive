@@ -1,5 +1,7 @@
 //! Click-through layered window.
 use anyhow::{anyhow, Result};
+use std::cell::Cell;
+use std::sync::atomic::{AtomicBool, Ordering};
 use tiny_skia::Pixmap;
 use windows::core::{HSTRING, PCWSTR};
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, SIZE, WPARAM};
@@ -11,13 +13,30 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_ESCAPE};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, PeekMessageW,
-    RegisterClassW, SetWindowDisplayAffinity, SetWindowPos, ShowWindow, TranslateMessage,
-    UpdateLayeredWindow, CS_HREDRAW, CS_VREDRAW, HWND_TOPMOST, MSG, PM_REMOVE, SWP_NOACTIVATE,
-    SWP_NOMOVE, SWP_NOSIZE, SW_HIDE, SW_SHOWNOACTIVATE, ULW_ALPHA, WDA_EXCLUDEFROMCAPTURE,
-    WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
-    WS_EX_TRANSPARENT, WS_POPUP,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetWindowDisplayAffinity,
+    PeekMessageW, RegisterClassW, SetWindowDisplayAffinity, SetWindowPos, ShowWindow,
+    TranslateMessage, UpdateLayeredWindow, CS_HREDRAW, CS_VREDRAW, HWND_TOPMOST, MSG, PM_REMOVE,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_HIDE, SW_SHOWNOACTIVATE, ULW_ALPHA,
+    WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
 };
+
+static DEMO_MODE: AtomicBool = AtomicBool::new(false);
+
+pub fn set_demo_mode(enabled: bool) {
+    DEMO_MODE.store(enabled, Ordering::Release);
+}
+
+fn apply_capture_affinity(hwnd: HWND, demo_mode: bool) {
+    let target = if demo_mode { WDA_NONE } else { WDA_EXCLUDEFROMCAPTURE };
+    let mut current = 0u32;
+    unsafe {
+        if GetWindowDisplayAffinity(hwnd, &mut current).is_ok() && current == target.0 {
+            return;
+        }
+        let _ = SetWindowDisplayAffinity(hwnd, target);
+    }
+}
 
 unsafe extern "system" fn panel_wnd_proc(
     hwnd: HWND,
@@ -29,7 +48,10 @@ unsafe extern "system" fn panel_wnd_proc(
 }
 
 /// Must be used only on the thread that created it.
-pub(crate) struct Panel(HWND);
+pub(crate) struct Panel {
+    hwnd: HWND,
+    demo_mode: Cell<bool>,
+}
 
 impl Panel {
     pub fn new(class: &str, title: &str) -> Result<Self> {
@@ -62,22 +84,34 @@ impl Panel {
             if hwnd.0.is_null() {
                 return Err(anyhow!("CreateWindowExW for an overlay returned null"));
             }
-            // Keep cursor and screen-annotation overlays out of AI observation captures.
-            let _ = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
-            let panel = Self(hwnd);
+            let demo_mode = DEMO_MODE.load(Ordering::Acquire);
+            apply_capture_affinity(hwnd, demo_mode);
+            let panel = Self {
+                hwnd,
+                demo_mode: Cell::new(demo_mode),
+            };
             panel.raise();
             Ok(panel)
         }
     }
 
+    pub fn sync_capture_affinity(&self) {
+        let desired = DEMO_MODE.load(Ordering::Acquire);
+        if self.demo_mode.get() != desired {
+            apply_capture_affinity(self.hwnd, desired);
+            self.demo_mode.set(desired);
+        }
+    }
+
     pub fn present(&self, x: i32, y: i32, pixmap: &Pixmap, opacity: f32) {
-        present_layered(self.0, x, y, pixmap, opacity);
+        self.sync_capture_affinity();
+        present_layered(self.hwnd, x, y, pixmap, opacity);
     }
 
     pub fn raise(&self) {
         unsafe {
             let _ = SetWindowPos(
-                self.0,
+                self.hwnd,
                 HWND_TOPMOST,
                 0,
                 0,
@@ -89,8 +123,9 @@ impl Panel {
     }
 
     pub fn set_visible(&self, visible: bool) {
+        self.sync_capture_affinity();
         unsafe {
-            let _ = ShowWindow(self.0, if visible { SW_SHOWNOACTIVATE } else { SW_HIDE });
+            let _ = ShowWindow(self.hwnd, if visible { SW_SHOWNOACTIVATE } else { SW_HIDE });
         }
     }
 }
@@ -98,7 +133,7 @@ impl Panel {
 impl Drop for Panel {
     fn drop(&mut self) {
         unsafe {
-            let _ = DestroyWindow(self.0);
+            let _ = DestroyWindow(self.hwnd);
         }
     }
 }
@@ -198,4 +233,25 @@ pub(crate) fn pump_messages() {
             DispatchMessageW(&msg);
         }
     }
+}
+
+#[test]
+fn demo_mode_toggles_panel_capture_affinity() {
+    let prev = DEMO_MODE.load(Ordering::Acquire);
+    set_demo_mode(false);
+    let panel = Panel::new("RustDiveDemoModeTestClass", "RustDive Demo Test").unwrap();
+    let affinity = || {
+        let mut cur = 0u32;
+        unsafe { GetWindowDisplayAffinity(panel.hwnd, &mut cur) }.unwrap();
+        cur
+    };
+
+    assert_eq!(affinity(), WDA_EXCLUDEFROMCAPTURE.0);
+    set_demo_mode(true);
+    panel.sync_capture_affinity();
+    assert_eq!(affinity(), WDA_NONE.0);
+    set_demo_mode(false);
+    panel.sync_capture_affinity();
+    assert_eq!(affinity(), WDA_EXCLUDEFROMCAPTURE.0);
+    set_demo_mode(prev);
 }

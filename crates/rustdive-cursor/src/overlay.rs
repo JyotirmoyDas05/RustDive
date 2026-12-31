@@ -277,6 +277,7 @@ fn run_overlay_loop(
     let mut pending = None;
     'worker: loop {
         pump_messages();
+        panel.sync_capture_affinity();
         let timeout = if pointer.motion.is_some() || pending.is_some() {
             next_frame.saturating_duration_since(Instant::now())
         } else {

@@ -11,6 +11,7 @@ mod platform;
 mod platform;
 
 pub(crate) use platform::*;
+pub use platform::set_demo_mode;
 #[cfg(target_os = "macos")]
 pub use platform::{appkit_rect, escape_down, image_from_pixmap, new_panel, on_main, show_image};
 #[cfg(target_os = "linux")]

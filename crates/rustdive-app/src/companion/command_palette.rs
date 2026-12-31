@@ -118,6 +118,29 @@ pub(super) fn filtered_actions(s: &CompanionState) -> Vec<PaletteAction> {
             }),
         },
     ];
+    #[cfg(windows)]
+    actions.push(PaletteAction {
+        key: "cmd-toggle-demo-mode".into(),
+        title: if s.cfg_snapshot.demo_mode {
+            "Disable Demo mode".into()
+        } else {
+            "Enable Demo mode".into()
+        },
+        subtitle: "Show notch, cursor and annotations in screen recordings".into(),
+        icon: &ICON_MODELS,
+        run: Box::new(|s| {
+            s.palette_open = false;
+            s.cfg_snapshot.demo_mode = !s.cfg_snapshot.demo_mode;
+            s.commit_config(true);
+            if s.toast.is_none() {
+                s.toast = Some(if s.cfg_snapshot.demo_mode {
+                    "Demo mode enabled — overlays visible in screen recordings".into()
+                } else {
+                    "Demo mode disabled — overlays hidden from screen captures".into()
+                });
+            }
+        }),
+    });
 
     if !s.runs.is_empty() {
         actions.push(PaletteAction {

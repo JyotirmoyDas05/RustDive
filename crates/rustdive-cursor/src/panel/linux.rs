@@ -69,8 +69,11 @@ impl Drop for Panel {
 pub(crate) fn caption_screen_at(x: i32, y: i32) -> Option<crate::caption::Screen> {
     Some(crate::caption::Screen { bounds: monitor_at(x, y)?, scale: 1. })
 }
+pub fn set_demo_mode(_enabled: bool) {}
+
 impl Panel {
     pub fn present_scaled(&self, x: i32, y: i32, p: &Pixmap, _scale: f32, opacity: f32) {
         self.present(x, y, p, opacity);
     }
+    pub fn sync_capture_affinity(&self) {}
 }

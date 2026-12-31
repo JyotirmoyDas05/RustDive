@@ -1487,6 +1487,7 @@ impl CompanionState {
                 .for_account(account)
                 .invalidate_readiness(&self.cfg_snapshot.provider);
             *deps.config.write() = self.cfg_snapshot.clone();
+            rustdive_cursor::set_demo_mode(self.cfg_snapshot.demo_mode);
             crate::notch::wake();
         }
         // Headless previews exercise real switches without a live profile.

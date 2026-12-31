@@ -171,6 +171,7 @@ fn run_annotate_loop(rx: mpsc::Receiver<AnnotateCmd>) -> Result<()> {
     let mut cached = None;
     loop {
         pump_messages();
+        panel.sync_capture_affinity();
         let fading = expires.is_some_and(|end| end.saturating_duration_since(Instant::now()) <= Duration::from_millis(175));
         let wait = if !ink.is_empty() || fading { 14 } else { 100 };
         let mut dirty = !ink.is_empty();

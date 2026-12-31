@@ -80,6 +80,17 @@ pub(super) fn control_settings(s: &CompanionState, k: &Kit, stack: bool) -> El {
                 },
                 k,
             ))
+            .children(cfg!(windows).then(|| toggle_row(
+                "Demo mode",
+                "Show the notch, agent cursor and screen annotations in screen recordings.",
+                s.cfg_snapshot.demo_mode,
+                "sw-demo-mode",
+                |s: &mut CompanionState| {
+                    s.cfg_snapshot.demo_mode = !s.cfg_snapshot.demo_mode;
+                    s.commit_config(true);
+                },
+                k,
+            )))
             .children(cfg!(unix).then(|| toggle_row(
                 "Answers on screen",
                 "Show replies on the display with your pointer instead of in the notch. Replies follow the pointer between displays. Skip confirmations of visible actions. Esc hides the reply.",

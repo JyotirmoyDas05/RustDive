@@ -16,17 +16,18 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
-    DispatchMessageW, GetCursorPos, GetMessageW, GetSystemMetrics, IsWindowVisible, KillTimer,
-    LoadCursorW, LoadIconW, PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW,
-    SetCursor, SetForegroundWindow, SetTimer, SetWindowDisplayAffinity, SetWindowPos, ShowWindow,
-    TrackPopupMenu, TranslateMessage, UpdateLayeredWindow, CS_HREDRAW, CS_VREDRAW, HTCLIENT,
-    HWND_TOPMOST, IDC_ARROW, IDC_HAND, IDI_APPLICATION, GetForegroundWindow, MA_NOACTIVATE, MF_SEPARATOR, MF_STRING,
-    MSG, SM_CXSCREEN, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_HIDE,
-    SW_SHOWNOACTIVATE, TPM_BOTTOMALIGN, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, ULW_ALPHA,
-    WDA_EXCLUDEFROMCAPTURE, WM_APP, WM_CHAR, WM_DESTROY, WM_DISPLAYCHANGE, WM_HOTKEY, WM_KILLFOCUS, WM_LBUTTONDOWN,
-    WM_CANCELMODE, WM_CAPTURECHANGED, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_NCHITTEST, WM_NULL, WM_RBUTTONUP,
-    WM_SETCURSOR, WM_TIMER, WNDCLASSW, WS_EX_LAYERED, WS_EX_TOOLWINDOW,
-    WS_EX_TOPMOST, WS_POPUP,
+    DispatchMessageW, GetCursorPos, GetForegroundWindow, GetMessageW, GetSystemMetrics,
+    GetWindowDisplayAffinity, IsWindowVisible, KillTimer, LoadCursorW, LoadIconW, PostMessageW,
+    PostQuitMessage, RegisterClassW, RegisterWindowMessageW, SetCursor, SetForegroundWindow,
+    SetTimer, SetWindowDisplayAffinity, SetWindowPos, ShowWindow, TrackPopupMenu,
+    TranslateMessage, UpdateLayeredWindow, CS_HREDRAW, CS_VREDRAW, HTCLIENT, HWND_TOPMOST,
+    IDC_ARROW, IDC_HAND, IDI_APPLICATION, MA_NOACTIVATE, MF_SEPARATOR, MF_STRING, MSG, SM_CXSCREEN,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_HIDE, SW_SHOWNOACTIVATE,
+    TPM_BOTTOMALIGN, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, ULW_ALPHA,
+    WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WM_APP, WM_CANCELMODE, WM_CAPTURECHANGED, WM_CHAR,
+    WM_DESTROY, WM_DISPLAYCHANGE, WM_HOTKEY, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_NCHITTEST, WM_NULL, WM_RBUTTONUP, WM_SETCURSOR, WM_TIMER,
+    WNDCLASSW, WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
 pub(super) type Window = HWND;
@@ -254,8 +255,7 @@ pub(super) fn run_notch_window(shared: Arc<NotchShared>) -> Result<()> {
         if hwnd.0.is_null() {
             return Err(anyhow!("CreateWindowExW for Dynamic Notch returned null"));
         }
-        // Exclude the Dynamic Notch from desktop screenshots sent to AI models.
-        let _ = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
+        sync_capture_affinity(hwnd, shared.config.read().demo_mode);
 
         let (hotkey_str, lens_hotkey_str) = {
             let c = shared.config.read();
@@ -569,9 +569,14 @@ unsafe extern "system" fn notch_wnd_proc(
             LRESULT(0)
         }
         WAKE => {
+            let mut demo_mode = None;
             if let Some(st) = state_slot().lock().as_mut() {
+                demo_mode = Some(st.shared.config.read().demo_mode);
                 st.last_tick = Instant::now();
                 ensure_timer(hwnd, st, true);
+            }
+            if let Some(demo_mode) = demo_mode {
+                sync_capture_affinity(hwnd, demo_mode);
             }
             LRESULT(0)
         }
@@ -638,13 +643,31 @@ fn sync_visibility(hwnd: HWND, hide: bool) -> bool {
     true
 }
 
+fn sync_capture_affinity(hwnd: HWND, demo_mode: bool) -> bool {
+    let target = if demo_mode { WDA_NONE } else { WDA_EXCLUDEFROMCAPTURE };
+    let mut current = 0u32;
+    unsafe {
+        if GetWindowDisplayAffinity(hwnd, &mut current).is_ok() && current == target.0 {
+            return false;
+        }
+        SetWindowDisplayAffinity(hwnd, target).is_ok()
+    }
+}
+
 fn keep_notch_always_on_top(hwnd: HWND, force_redraw: bool) {
     let display = pointer_display();
     let mut needs_redraw = force_redraw;
     let mut hide = false;
+    let mut demo_mode = None;
     if let Some(st) = state_slot().lock().as_mut() {
-        hide = st.shared.config.read().hide_notch;
+        let cfg = st.shared.config.read();
+        hide = cfg.hide_notch;
+        demo_mode = Some(cfg.demo_mode);
+        drop(cfg);
         needs_redraw |= update_display(st, &display);
+    }
+    if let Some(demo_mode) = demo_mode {
+        sync_capture_affinity(hwnd, demo_mode);
     }
     needs_redraw |= sync_visibility(hwnd, hide);
     if hide {
@@ -997,5 +1020,41 @@ fn hidden_notch_window_stays_alive_and_can_be_shown_again() {
     // The same window still exists, so its shortcuts and tray icon keep working.
     assert!(sync_visibility(hwnd, false));
     assert!(visible());
+    unsafe { DestroyWindow(hwnd) }.unwrap();
+}
+
+#[test]
+fn demo_mode_toggles_notch_capture_affinity() {
+    let hwnd = unsafe {
+        CreateWindowExW(
+            WS_EX_TOOLWINDOW | windows::Win32::UI::WindowsAndMessaging::WS_EX_NOACTIVATE,
+            w!("STATIC"),
+            w!("RustDive demo mode test"),
+            WS_POPUP,
+            0,
+            0,
+            1,
+            1,
+            None,
+            None,
+            None,
+            None,
+        )
+    }
+    .unwrap();
+    let affinity = || {
+        let mut cur = 0u32;
+        unsafe { GetWindowDisplayAffinity(hwnd, &mut cur) }.unwrap();
+        cur
+    };
+
+    assert!(sync_capture_affinity(hwnd, false));
+    assert_eq!(affinity(), WDA_EXCLUDEFROMCAPTURE.0);
+    assert!(!sync_capture_affinity(hwnd, false));
+    assert!(sync_capture_affinity(hwnd, true));
+    assert_eq!(affinity(), WDA_NONE.0);
+    assert!(!sync_capture_affinity(hwnd, true));
+    assert!(sync_capture_affinity(hwnd, false));
+    assert_eq!(affinity(), WDA_EXCLUDEFROMCAPTURE.0);
     unsafe { DestroyWindow(hwnd) }.unwrap();
 }
